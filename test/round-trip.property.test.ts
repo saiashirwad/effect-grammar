@@ -10,7 +10,7 @@ import { assertRoundTrip } from "./helpers.ts"
 type Nested = number | ReadonlyArray<Nested>
 
 const trivia = Grammar.whitespace()
-const symbol = (value: string) => Grammar.literal(value).pipe(Grammar.lexeme(trivia))
+const symbol = (value: string) => Grammar.literal(value).pipe(Grammar.suffix(trivia))
 
 const nested: Grammar.Grammar<Nested> = Grammar.suspend(() =>
   Grammar.choice([
@@ -41,7 +41,7 @@ const nestedArb: FastCheck.Arbitrary<Nested> = FastCheck.letrec<{ nested: Nested
 const endpoint = Grammar.gen(function*() {
   yield* Grammar.literal("https://")
   const host = yield* Grammar.regex(/[a-z][a-z0-9.-]*/, "host")
-  const port = yield* Grammar.integer.pipe(Grammar.prefix(":"), Grammar.optional)
+  const port = yield* Grammar.integer.pipe(Grammar.prefix(":"), Grammar.optional())
   const path = yield* Grammar.regex(/[a-z0-9]+/, "segment").pipe(Grammar.prefix("/"), Grammar.many())
   return { host, port, path }
 })

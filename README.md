@@ -284,9 +284,10 @@ encoding.
 - **First (default otherwise):** takes the first branch that prints, without
   re-parsing it.
 - **`{ backtrack: "roundTrip" }`:** reparses each printable candidate through
-  the choice and accepts one that returns an equal value. Use it for branches
-  that genuinely overlap. It costs a parse per choice node, so nested choices
-  print in quadratic time.
+  the choice and keeps the first that returns an equal value, skipping tag
+  detection unless `by` names a field. Use it for branches that genuinely
+  overlap. It costs a parse per choice node, so nested choices print in
+  quadratic time.
 
 `G.print` performs the final whole-grammar verification with every mode, so a
 value printed through the wrong branch is rejected rather than returned.
@@ -317,7 +318,7 @@ Fields returned from `G.optional` are **required keys** whose value may be
 default and prints the default as absent, so the field is never `undefined`.
 
 For whitespace, `G.whitespace()` skips any run and prints nothing;
-`G.whitespace(/\s+/, " ")` requires one and prints a space. `G.lexeme(token,
+`G.whitespace(/\s+/, " ")` requires one and prints a space. `G.suffix(token,
 trivia)` follows a token with such trivia.
 
 Derivation does not rerun already constructed `gen` blocks or run decode,
@@ -358,8 +359,14 @@ const percent = G.regex(/\d+%/, "percent").pipe(
 )
 ```
 
-Only the type side of `to` is used. `codec` includes `G.filter` predicates as
-schema checks, so a constraint stated once needs no matching `to`.
+Only the type side of `to` is used. `codec` includes `G.filter` predicates and
+`G.via(check)` checks as schema checks, so a constraint stated once needs no
+matching `to`.
+
+`G.via` takes a schema, such as `Schema.fromJsonString(Schema.String)`, or a
+check that keeps the type: `G.integer.pipe(G.via(Schema.isBetween({ minimum: 1,
+maximum: 65535 })))` enforces the range in parse, print, and `codec`, with the
+check's message.
 
 `G.transform` and `G.via` cannot be read backwards. `to` does not steer choice
 backtracking.
@@ -403,7 +410,8 @@ const StrictEndpoint = G.codec(
 )
 ```
 
-With an explicit target, the grammar's transforms do not need `to`.
+With an explicit target, the output is validated against the target, not the
+grammar's own derived schema.
 
 ### Recursive codec performance limits
 
@@ -479,7 +487,7 @@ An empty issues list does not prove all inputs parse or all values print.
 
 - `effect-grammar` – Combinators, text terminals, domain-polymorphic `parse`,
   `print`, `codec`, `lengthPrefixed`, `diagnose`.
-- `effect-grammar/Binary` – Byte terminals, integer and bit schemas, and text
+- `effect-grammar/Binary` – Byte terminals, integers, bit layouts, and text
   encodings.
 - `effect-grammar/testing` – Round-trip law assertions and properties for text
   and bytes.

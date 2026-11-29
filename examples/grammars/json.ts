@@ -11,28 +11,28 @@ export type JsonValue =
   | { readonly [key: string]: JsonValue }
 
 const trivia = Grammar.whitespace()
-const symbol = (value: string) => Grammar.literal(value).pipe(Grammar.lexeme(trivia))
+const symbol = (value: string) => Grammar.literal(value).pipe(Grammar.suffix(trivia))
 
 const jsonNull = symbol("null").pipe(Grammar.as(null))
 
-// Each branch prints only its own constant, so the round-trip check is unnecessary.
+// Each branch prints only its own constant, so the default first-printable choice is safe.
 const jsonBool = Grammar.choice([
   symbol("true").pipe(Grammar.as(true)),
   symbol("false").pipe(Grammar.as(false)),
 ])
 
-const jsonNumber = Grammar.lexeme(Grammar.regex(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number"), trivia).pipe(
+const jsonNumber = Grammar.suffix(Grammar.regex(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number"), trivia).pipe(
   Grammar.transform({ to: Schema.Finite, decode: Number, encode: String }),
 )
 
-export const jsonString = Grammar.lexeme(
+export const jsonString = Grammar.suffix(
   // eslint-disable-next-line no-control-regex -- JSON strings must reject C0 controls.
   Grammar.regex(/"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/, "string"),
   trivia,
 ).pipe(Grammar.via(Schema.fromJsonString(Schema.String)))
 
 // Every branch starts with a distinct character (n, t/f, digit/-, ", [, {), so no output can read
-// back through another branch; the per-branch round-trip check would be pure, quadratic-in-depth cost.
+// back through another branch; `backtrack: "roundTrip"` would be pure, quadratic-in-depth cost.
 export const jsonValue: Grammar.Grammar<JsonValue> = Grammar.suspend(
   () => Grammar.choice([jsonNull, jsonBool, jsonNumber, jsonString, jsonArray, jsonObject]),
   "value",

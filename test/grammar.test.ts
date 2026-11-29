@@ -847,8 +847,8 @@ describe("as / flag / skip", () => {
 
 describe("lexeme / whitespace", () => {
   const trivia = G.whitespace()
-  const symbol = (value: string) => G.literal(value).pipe(G.lexeme(trivia))
-  const g = G.lexeme(G.integer, trivia).pipe(G.sepBy(symbol(",")), G.between(symbol("["), symbol("]")))
+  const symbol = (value: string) => G.literal(value).pipe(G.suffix(trivia))
+  const g = G.suffix(G.integer, trivia).pipe(G.sepBy(symbol(",")), G.between(symbol("["), symbol("]")))
 
   it.effect("skips trailing whitespace after tokens", () =>
     Effect.sync(() => {

@@ -352,7 +352,7 @@ describe("diagnose", () => {
         ],
       )
       assert.equal(calls, 3)
-      assert.equal(G.diagnose(broken.pipe(G.optional, G.skip<void>(undefined)))[0]!._tag, "InvalidSuspend")
+      assert.equal(G.diagnose(broken.pipe(G.optional(), G.skip<void>(undefined)))[0]!._tag, "InvalidSuspend")
       assert.equal(G.diagnose(broken.pipe(G.repeat(0)))[0]!._tag, "InvalidSuspend")
     }))
 

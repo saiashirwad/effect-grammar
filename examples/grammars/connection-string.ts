@@ -1,3 +1,5 @@
+import { Schema } from "effect"
+
 import * as Grammar from "../../src/index.ts"
 
 const pair = Grammar.gen(function*() {
@@ -10,16 +12,17 @@ const pair = Grammar.gen(function*() {
 export const dsn = Grammar.gen(function*() {
   yield* Grammar.literal("postgres://")
   const user = yield* Grammar.regex(/[^:@/?#]+/, "user")
-  const password = yield* Grammar.regex(/[^@/?#]+/, "password").pipe(Grammar.prefix(":"), Grammar.optional)
+  const password = yield* Grammar.regex(/[^@/?#]+/, "password").pipe(Grammar.prefix(":"), Grammar.optional())
   yield* Grammar.literal("@")
   const host = yield* Grammar.regex(/[^:/?#]+/, "host")
-  const port = yield* Grammar.filter(Grammar.integer, (n) => n >= 1 && n <= 65535, "a port from 1 to 65535").pipe(
+  const port = yield* Grammar.integer.pipe(
+    Grammar.via(Schema.isBetween({ minimum: 1, maximum: 65535 })),
     Grammar.prefix(":"),
-    Grammar.optional,
+    Grammar.optional(),
   )
   yield* Grammar.literal("/")
   const database = yield* Grammar.regex(/[^/?#]+/, "database")
-  const params = yield* pair.pipe(Grammar.sepBy("&"), Grammar.prefix("?"), Grammar.optional)
+  const params = yield* pair.pipe(Grammar.sepBy("&"), Grammar.prefix("?"), Grammar.optional())
   return { user, password, host, port, database, params }
 })
 

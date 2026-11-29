@@ -226,3 +226,24 @@ const dualSame: [
   Same<typeof positive, G.Grammar<number>>,
 ] = [true, true, true, true, true]
 void dualSame
+
+const optionalData = G.optional(G.integer)
+const optionalDefault = G.optional(G.integer, { default: 0 })
+const optionalPipe = G.integer.pipe(G.optional())
+const optionalPipeDefault = G.integer.pipe(G.optional({ default: 0 }))
+const optionalSame: [
+  Same<typeof optionalData, G.Grammar<number | undefined>>,
+  Same<typeof optionalPipe, G.Grammar<number | undefined>>,
+  Same<typeof optionalDefault, G.Grammar<number>>,
+  Same<typeof optionalPipeDefault, G.Grammar<number>>,
+] = [true, true, true, true]
+void optionalSame
+// @ts-expect-error the default must match the grammar's type
+G.optional(G.integer, { default: "x" })
+
+const viaCheck = G.integer.pipe(G.via(Schema.isBetween({ minimum: 1, maximum: 65535 })))
+const viaCheckData = G.via(G.integer, Schema.isInt())
+const viaSame: [Same<typeof viaCheck, G.Grammar<number>>, Same<typeof viaCheckData, G.Grammar<number>>] = [true, true]
+void viaSame
+// @ts-expect-error a number check does not apply to a string grammar
+G.via(G.regex(/x/, "x"), Schema.isInt())

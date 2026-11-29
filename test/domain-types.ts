@@ -142,7 +142,7 @@ const transformed: G.Grammar<string, "bytes"> = filtered.pipe(
 )
 const fallible: G.Grammar<string, "bytes"> = transformed.pipe(G.via(Schema.String))
 G.parse(fallible.pipe(G.label("value"), G.skip("1")), input)
-G.parse(B.uint8.pipe(G.many(), G.optional), input)
+G.parse(B.uint8.pipe(G.many(), G.optional()), input)
 G.parse(B.uint8.pipe(G.repeat(2)), input)
 G.parse(G.optional(B.uint8, { default: 0 }), input)
 G.parse(G.flag(B.literal(1)), input)

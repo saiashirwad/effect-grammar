@@ -42,7 +42,7 @@ const frame = Grammar.gen(function*() {
 const endpoint = Grammar.gen(function*() {
   yield* Grammar.literal("https://")
   const host = yield* Grammar.regex(/[^:/?#]+/, "host")
-  const port = yield* Grammar.integer.pipe(Grammar.prefix(":"), Grammar.optional)
+  const port = yield* Grammar.integer.pipe(Grammar.prefix(":"), Grammar.optional())
   return { host, port }
 })
 

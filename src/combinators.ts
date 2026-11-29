@@ -1,4 +1,4 @@
-import { Equal, Function, Predicate, Result, Schema, SchemaIssue, SchemaParser } from "effect"
+import { Equal, Function, Predicate, Result, Schema, type SchemaAST, SchemaIssue, SchemaParser } from "effect"
 
 import {
   type AnyGrammar,
@@ -194,17 +194,14 @@ export interface OptionalOptions<A> {
 
 const isDefined = Schema.makeFilter((input: Value) => input !== undefined, { expected: "a defined value" })
 
-export const optional = <A, D extends Domain, O extends OptionalOptions<A> | undefined = undefined>(
+const optionalNode = <A, D extends Domain>(
   inner: Grammar<A, D>,
-  options?: O,
-): Grammar<O extends OptionalOptions<A> ? A : A | undefined, D> => {
+  options: OptionalOptions<A> | undefined,
+): Grammar<A | undefined, D> => {
   const absent = make<A | undefined, D>({ _tag: "Optional", inner })
-  if (options === undefined) {
-    // SAFETY: without a default the result type is Grammar<A | undefined, D>, which `absent` is.
-    return absent as never
-  }
+  if (options === undefined) return absent
   const fallback = options.default
-  // SAFETY: with a default the result type is Grammar<A, D>, and the default replaces every undefined.
+  // The default replaces every undefined, so the value is never undefined at the type level.
   return transformNode<A | undefined, A | undefined, D>(
     absent,
     (input) => Result.succeed(input === undefined ? fallback : input),
@@ -216,8 +213,21 @@ export const optional = <A, D extends Domain, O extends OptionalOptions<A> | und
         { _tag: "Schema", schema: constantSchema(fallback) },
       ],
     }),
-  ) as never
+  )
 }
+
+// The data-last default is not tied to the grammar's type: a generic outer signature here makes
+// overload resolution erase the domain when the call is an argument, such as `parse(optional(g), input)`.
+export const optional: {
+  (): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<A | undefined, D>
+  (options: OptionalOptions<unknown>): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<A, D>
+  <A, D extends Domain>(inner: Grammar<A, D>, options: OptionalOptions<NoInfer<A>>): Grammar<A, D>
+  <A, D extends Domain>(inner: Grammar<A, D>): Grammar<A | undefined, D>
+} = Function.dual(
+  (args) => isGrammar(args[0]),
+  <A, D extends Domain>(inner: Grammar<A, D>, options?: OptionalOptions<A>): Grammar<A | undefined, D> =>
+    optionalNode(inner, options),
+)
 
 export interface RepeatOptions {
   readonly min?: number
@@ -320,19 +330,39 @@ export const transform: {
 /**
  * Runs a schema over the parsed value: parsing decodes it, printing encodes it, and `codec` derives
  * from the schema's type side. A failure is a parse or print error carrying the schema's message.
+ *
+ * Given a check instead, such as `Schema.isBetween(...)`, the value keeps its type and must pass the
+ * check in parse, print and `codec`.
  */
 export const via: {
+  <A>(check: SchemaAST.Check<A>): <D extends Domain>(inner: Grammar<A, D>) => Grammar<A, D>
   <A, B>(schema: Schema.Codec<B, A>): <D extends Domain>(inner: Grammar<A, D>) => Grammar<B, D>
+  <A, D extends Domain>(inner: Grammar<A, D>, check: SchemaAST.Check<A>): Grammar<A, D>
   <A, B, D extends Domain>(inner: Grammar<A, D>, schema: Schema.Codec<B, A>): Grammar<B, D>
 } = Function.dual(
   2,
-  <A, B, D extends Domain>(inner: Grammar<A, D>, schema: Schema.Codec<B, A>): Grammar<B, D> =>
-    transformNode(
+  <A, B, D extends Domain>(
+    inner: Grammar<A, D>,
+    target: Schema.Codec<B, A> | SchemaAST.Check<A>,
+  ): Grammar<any, D> => {
+    if (!Schema.isSchema(target)) {
+      const validate = SchemaParser.decodeUnknownResult(Schema.Any.check(target))
+      const valid = (value: A): Result.Result<A, string> =>
+        Result.mapBoth(validate(value), { onSuccess: () => value, onFailure: formatSchemaIssue })
+      return transformNode(
+        inner,
+        valid,
+        valid,
+        (derive) => ({ _tag: "Check", inner: derive(inner), check: () => target }),
+      )
+    }
+    return transformNode(
       inner,
-      (value) => Result.mapError(SchemaParser.decodeUnknownResult(schema)(value), formatSchemaIssue),
-      (value) => Result.mapError(SchemaParser.encodeUnknownResult(schema)(value), formatSchemaIssue),
-      valueSchema(Schema.toType(schema)),
-    ),
+      (value) => Result.mapError(SchemaParser.decodeUnknownResult(target)(value), formatSchemaIssue),
+      (value) => Result.mapError(SchemaParser.encodeUnknownResult(target)(value), formatSchemaIssue),
+      valueSchema(Schema.toType(target)),
+    )
+  },
 )
 
 export const filter: {
@@ -364,17 +394,8 @@ export const skip: {
   <A, D extends Domain>(inner: Grammar<A, D>, printAs: A): Grammar<void, D> => make({ _tag: "Skip", inner, printAs }),
 )
 
-export interface SuspendOptions {
-  readonly name?: string | undefined
-}
-
-export const suspend = <A, D extends Domain = "text">(
-  thunk: () => Grammar<A, D>,
-  options?: string | SuspendOptions,
-): Grammar<A, D> => {
-  const name = Predicate.isString(options) ? options : options?.name
-  return make({ _tag: "Suspend", thunk, name })
-}
+export const suspend = <A, D extends Domain = "text">(thunk: () => Grammar<A, D>, name?: string): Grammar<A, D> =>
+  make({ _tag: "Suspend", thunk, name })
 
 /**
  * Whitespace that parses by `pattern` and prints `print`. The default skips any run, including none,
@@ -382,12 +403,3 @@ export const suspend = <A, D extends Domain = "text">(
  */
 export const whitespace = (pattern: RegExp = /\s*/, print: string = ""): Grammar<void> =>
   regex(pattern, "whitespace").pipe(skip(print))
-
-/** Follows `inner` with `trivia`, such as `whitespace()`, which parses after it and prints with it. */
-export const lexeme: {
-  <T extends Delimiter>(trivia: T): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<A, D | DelimiterDomain<T>>
-  <A, D extends Domain, T extends Delimiter>(inner: Grammar<A, D>, trivia: T): Grammar<A, D | DelimiterDomain<T>>
-} = Function.dual(
-  2,
-  <A, D extends Domain, T extends Delimiter>(inner: Grammar<A, D>, trivia: T) => suffix(inner, trivia),
-)

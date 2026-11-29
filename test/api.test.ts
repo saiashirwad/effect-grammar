@@ -38,7 +38,7 @@ describe("product and conditional APIs", () => {
         Grammar.between("[", "]"),
         Grammar.prefix("#"),
         Grammar.suffix(";"),
-        Grammar.optional,
+        Grammar.optional(),
       )
 
       assert.equal(parseOk(grammar, "#[2];"), 2)

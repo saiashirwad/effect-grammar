@@ -16,7 +16,8 @@ const header = G.gen(function*() {
   return { id, flags: bits, qdcount, ancount, nscount, arcount }
 })
 
-const label = G.filter(B.uint8, (length) => length >= 1 && length <= 63, "label length").pipe(
+const label = B.uint8.pipe(
+  G.via(Schema.isBetween({ minimum: 1, maximum: 63 })),
   G.lengthPrefixed,
   B.ascii,
 )

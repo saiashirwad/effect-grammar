@@ -2,7 +2,7 @@ import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 
 import * as Grammar from "../src/index.ts"
 
-const offset = Grammar.filter(Grammar.integer, (value) => value >= 0, "a non-negative byte offset")
+const offset = Grammar.integer.pipe(Grammar.via(Schema.isGreaterThanOrEqualTo(0)))
 
 const closed = Grammar.filter(
   Grammar.gen(function*() {
@@ -23,7 +23,7 @@ const open = Grammar.gen(function*() {
 
 const suffix = Grammar.gen(function*() {
   yield* Grammar.literal("-")
-  const length = yield* Grammar.filter(Grammar.integer, (value) => value > 0, "a positive suffix length")
+  const length = yield* Grammar.integer.pipe(Grammar.via(Schema.isGreaterThan(0)))
   return { kind: "suffix" as const, length }
 })
 

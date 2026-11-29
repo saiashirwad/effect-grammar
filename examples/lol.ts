@@ -21,7 +21,7 @@ const attempt = (run: () => string): string => {
 const header = G.gen(function*() {
   const kind = yield* G.literals("raw", "pair")
   yield* G.literal(":")
-  const size = yield* G.filter(G.integer, (n) => n >= 0 && n <= 16, "a size from 0 to 16")
+  const size = yield* G.integer.pipe(G.via(Schema.isBetween({ minimum: 0, maximum: 16 })))
   return { kind, size }
 })
 
