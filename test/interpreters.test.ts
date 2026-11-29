@@ -68,14 +68,6 @@ const table = {
   }),
   Optional: row({ grammar: G.optional(G.integer), text: "42", value: 42 }),
   Surrounded: row({ grammar: G.integer.pipe(G.between("[", "]")), text: "[42]", value: 42 }),
-  Dispatch: row({
-    grammar: G.dispatch("kind", [
-      ["n", G.struct({ kind: G.literal("n").pipe(G.as("n" as const)), value: G.integer })],
-      ["s", G.struct({ kind: G.literal("s").pipe(G.as("s" as const)), value: word })],
-    ]),
-    text: "sab",
-    value: { kind: "s", value: "ab" },
-  }),
   Repeat: row({
     grammar: G.regex(/[a-z]/, "ch").pipe(G.many()),
     text: "abc",

@@ -1,10 +1,18 @@
-import { type AnyGrammar, type Expr, type Node, nodeOf, resolve, type ScopeId, type Suspension } from "./core.ts"
+import {
+  type AnyGrammar,
+  type Expr,
+  type Node,
+  nodeOf,
+  type RepeatBounds,
+  resolve,
+  type ScopeId,
+  type Suspension,
+} from "./core.ts"
 import { exceptionMessage } from "./errors.ts"
-import { describe, describeStep } from "./internal/describe.ts"
-import { syntaxVerdict } from "./internal/syntax.ts"
+import { describe } from "./internal/describe.ts"
 
 export interface GrammarIssue {
-  readonly _tag: "OutOfScopeRef" | "EmptyRepetition" | "OmittedValue" | "InvalidSuspend"
+  readonly _tag: "OutOfScopeRef" | "EmptyRepetition" | "InvalidSuspend"
   /** Graph edges from the root, with zero-based step, option, and case indices. */
   readonly path: ReadonlyArray<string | number>
   readonly message: string
@@ -32,7 +40,6 @@ const children = (node: Exclude<Node, { readonly _tag: "Suspend" }>): ReadonlyAr
     case "Choice":
       return node.options.map((grammar, index) => ({ path: ["options", index], grammar }))
     case "Match":
-    case "Dispatch":
       return node.cases.map(({ grammar }, index) => ({ path: ["cases", index, "grammar"], grammar }))
     case "Repeat":
       return [
@@ -78,6 +85,12 @@ const allMatchEmpty = (grammars: Iterable<AnyGrammar>, seen: Set<Node>, resoluti
   return result
 }
 
+const constantRange = (bounds: RepeatBounds): readonly [number, number | undefined] | undefined => {
+  if (bounds._tag === "Between") return [bounds.min, bounds.max]
+  const { count } = bounds
+  return count._tag === "Const" ? [count.value, count.value] : undefined
+}
+
 const matchesEmpty = (grammar: AnyGrammar, seen: Set<Node>, resolutions: Resolutions): EmptyMatch => {
   const node = nodeOf(grammar)
   switch (node._tag) {
@@ -92,8 +105,7 @@ const matchesEmpty = (grammar: AnyGrammar, seen: Set<Node>, resolutions: Resolut
       return allMatchEmpty(node.steps.map(({ grammar }) => grammar), seen, resolutions)
     case "Surrounded":
       return allMatchEmpty([node.open, node.inner, node.close], seen, resolutions)
-    case "Choice":
-    case "Dispatch": {
+    case "Choice": {
       let result: EmptyMatch = "no"
       for (const { grammar } of children(node)) {
         const match = matchesEmpty(grammar, seen, resolutions)
@@ -107,12 +119,14 @@ const matchesEmpty = (grammar: AnyGrammar, seen: Set<Node>, resolutions: Resolut
     case "Optional":
       return "yes"
     case "Repeat": {
-      if (node.min._tag !== "Const" || (node.max !== undefined && node.max._tag !== "Const")) return "unknown"
-      if (node.max?.value === 0) return "yes"
+      const range = constantRange(node.bounds)
+      if (range === undefined) return "unknown"
+      const [min, max] = range
+      if (max === 0) return "yes"
       const item = matchesEmpty(node.inner, seen, resolutions)
       if (item === "yes") return "no"
       if (item === "unknown") return "unknown"
-      return node.min.value === 0 ? "yes" : "no"
+      return min === 0 ? "yes" : "no"
     }
     case "Transform":
     case "Filter": {
@@ -197,33 +211,16 @@ const walk = (grammar: AnyGrammar, active: ScopePath, path: GrammarIssue["path"]
   }
 
   switch (node._tag) {
-    case "Sequence":
-      for (const [slot, step] of node.steps.entries()) {
-        const omitted = step.path === undefined
-        if (
-          omitted
-          && syntaxVerdict(step.grammar, (suspension) => {
-              const target = resolveForDiagnosis(suspension, state.resolutions)
-              return target._tag === "Resolved" ? target.grammar : undefined
-            }) !== "yes"
-        ) {
-          state.issues.push({
-            _tag: "OmittedValue",
-            path: [...path, "steps", slot],
-            message: `gen: ${
-              describeStep(step.grammar, slot)
-            } is parsed but not returned; return it, or discard it with skip`,
-          })
-        }
+    case "Repeat": {
+      const { bounds } = node
+      if (bounds._tag === "Exactly") {
+        checkRef(bounds.count, "count", "repeat")
+        if (bounds.count._tag !== "Const" || bounds.count.value > 0) checkProgress(node.inner, "repetition")
+      } else if (bounds.max === undefined || bounds.max > 0) {
+        checkProgress(node.inner, bounds.max === undefined ? "unbounded repetition" : "repetition")
       }
       break
-    case "Repeat":
-      checkRef(node.min, "min", "repeat")
-      if (node.max !== undefined) checkRef(node.max, "max", "repeat")
-      if (node.max === undefined || node.max._tag !== "Const" || node.max.value > 0) {
-        checkProgress(node.inner, node.max === undefined ? "unbounded repetition" : "repetition")
-      }
-      break
+    }
     case "Match":
       checkRef(node.scrutinee, "scrutinee", "match")
       break
@@ -237,11 +234,8 @@ const walk = (grammar: AnyGrammar, active: ScopePath, path: GrammarIssue["path"]
 
 /**
  * Inspect structural problems without running encode, decode, or predicate callbacks.
- * Suspensions resolve for graph inspection; thunk failures become InvalidSuspend issues.
- * Omitted gen steps must be provably syntax/discard-only. Optional, choice, and match
- * require syntax-only children. A gen must have syntax-only steps and return constant
- * undefined or a whole ref to one of its steps. Recursive or opaque outputs require
- * a returned ref or explicit skip.
+ * Suspensions resolve for graph inspection; thunk failures and syntax declarations that
+ * do not hold become InvalidSuspend issues. Omitted gen steps are checked at construction.
  * Empty-match checks leave dependent and opaque cases to runtime progress checks.
  * An empty issue list does not prove that parsing or printing succeeds for every value.
  */

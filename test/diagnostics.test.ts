@@ -172,22 +172,24 @@ describe("diagnose", () => {
       )
     }))
 
-  it.effect("reports a step that is parsed but not returned when gen could not prove it", () =>
+  it.effect("rejects an omitted suspension at construction without resolving it", () =>
     Effect.sync(() => {
-      // Unresolved when gen is built, so only diagnose sees that it produces a value.
-      const later = G.suspend(() => word, "word")
-      const grammar = G.gen(function*() {
-        yield* later
-        yield* G.literal(":")
-        const port = yield* G.integer
-        return { port }
-      })
-
-      const issues = G.diagnose(grammar)
-      assert.equal(issues.length, 1)
-      assert.equal(issues[0]!._tag, "OmittedValue")
-      assert.deepEqual(issues[0]!.path, ["steps", 0])
-      assert.match(issues[0]!.message, /gen: step 1 \(word\) is parsed but not returned/)
+      let calls = 0
+      const later = G.suspend(() => {
+        calls++
+        return word
+      }, "word")
+      assert.throws(
+        () =>
+          G.gen(function*() {
+            yield* later
+            yield* G.literal(":")
+            const port = yield* G.integer
+            return { port }
+          }),
+        /gen: step 1 \(word\) is parsed but not returned/,
+      )
+      assert.equal(calls, 0)
     }))
 
   it.effect("accepts an omitted dependent skip without evaluating its ref", () =>
@@ -222,14 +224,9 @@ describe("diagnose", () => {
           return true
         }, "accepts undefined"),
       )
-      const omitted = G.seq(opaque, filtered)
-      assert.deepEqual(
-        G.diagnose(omitted).map(({ _tag, path }) => ({ _tag, path })),
-        [
-          { _tag: "OmittedValue", path: ["steps", 0] },
-          { _tag: "OmittedValue", path: ["steps", 1] },
-        ],
-      )
+      // A transform or filter may produce a value, so it cannot be omitted without skip.
+      assert.throws(() => G.seq(opaque, filtered), /seq: step 1 \(transform\) is parsed but not returned/)
+      assert.throws(() => G.seq(filtered), /seq: step 1 \(accepts undefined\) is parsed but not returned/)
       assert.deepEqual(
         G.diagnose(G.seq(opaque.pipe(G.skip<void>(undefined)), filtered.pipe(G.skip<void>(undefined)))),
         [],
@@ -246,7 +243,10 @@ describe("diagnose", () => {
         G.optional(G.literal("a")),
         G.choice([G.literal("b"), word.pipe(G.skip("word"))]),
         G.choice([G.literal("c"), G.empty], { print: "roundTrip" }),
-        G.suspend(() => G.seq(G.literal("d"), G.trivia)).pipe(G.between("[", "]"), G.label("syntax")),
+        G.suspend(() => G.seq(G.literal("d"), G.trivia), { syntax: true }).pipe(
+          G.between("[", "]"),
+          G.label("syntax"),
+        ),
       )
       assert.deepEqual(G.diagnose(syntax), [])
 
@@ -343,7 +343,10 @@ describe("diagnose", () => {
       assert.equal(Result.getOrThrow(G.parse(grammar, "[!x!]")), undefined)
       assert.equal(Result.getOrThrow(G.print(grammar, undefined)), "[!x!]")
       // Wrapping an opaque output does not make that output safe to omit.
-      assert.equal(G.diagnose(G.seq(delimiter.pipe(G.between("[", "]"))))[0]!._tag, "OmittedValue")
+      assert.throws(
+        () => G.seq(delimiter.pipe(G.between("[", "]"))),
+        /seq: step 1 \(surrounded\) is parsed but not returned/,
+      )
     }))
 
   it.effect("reports throwing suspensions under repetition and omitted steps without throwing", () =>
@@ -352,7 +355,7 @@ describe("diagnose", () => {
       const broken = G.suspend<void>(() => {
         calls++
         throw new Error("broken thunk")
-      })
+      }, { syntax: true })
       assert.deepEqual(G.diagnose(broken.pipe(G.many())), [
         { _tag: "InvalidSuspend", path: ["inner"], message: "invalid suspend: broken thunk" },
       ])
@@ -360,10 +363,7 @@ describe("diagnose", () => {
 
       assert.deepEqual(
         G.diagnose(G.seq(broken)).map(({ _tag, path }) => ({ _tag, path })),
-        [
-          { _tag: "OmittedValue", path: ["steps", 0] },
-          { _tag: "InvalidSuspend", path: ["steps", 0] },
-        ],
+        [{ _tag: "InvalidSuspend", path: ["steps", 0] }],
       )
       assert.equal(calls, 2)
       // Queries can short-circuit, but graph inspection must still visit every branch.
@@ -380,7 +380,7 @@ describe("diagnose", () => {
       assert.equal(G.diagnose(broken.pipe(G.repeat(0)))[0]!._tag, "InvalidSuspend")
     }))
 
-  it.effect("terminates on valid recursive values and conservatively rejects omitted recursive output", () =>
+  it.effect("terminates on valid recursive values and accepts declared recursive syntax", () =>
     Effect.sync(() => {
       type Tree = number | ReadonlyArray<Tree>
       const tree: G.Grammar<Tree> = G.suspend(
@@ -390,23 +390,24 @@ describe("diagnose", () => {
       assert.deepEqual(G.diagnose(tree), [])
       assert.deepEqual(G.diagnose(tree.pipe(G.many())), [])
 
-      const recursiveSyntax: G.Grammar<void> = G.suspend(() =>
-        G.choice([G.literal("x"), recursiveSyntax.pipe(G.between("[", "]"))])
+      const recursiveSyntax: G.Grammar<void> = G.suspend(
+        () => G.choice([G.literal("x"), recursiveSyntax.pipe(G.between("[", "]"))]),
+        { syntax: true },
       )
       assert.deepEqual(G.diagnose(recursiveSyntax), [])
-      assert.deepEqual(
-        G.diagnose(G.seq(recursiveSyntax)).map(({ _tag, path }) => ({ _tag, path })),
-        [{ _tag: "OmittedValue", path: ["steps", 0] }],
-      )
-      assert.deepEqual(G.diagnose(G.seq(recursiveSyntax.pipe(G.skip<void>(undefined)))), [])
-      // Resolved by now, but a cycle proves neither way, so gen leaves it to diagnose.
+      assert.deepEqual(G.diagnose(G.seq(recursiveSyntax)), [])
       const deferred = G.gen(function*() {
         yield* recursiveSyntax
       })
-      assert.deepEqual(
-        G.diagnose(deferred).map(({ _tag, path }) => ({ _tag, path })),
-        [{ _tag: "OmittedValue", path: ["steps", 0] }],
+      assert.deepEqual(G.diagnose(deferred), [])
+      assert.equal(Result.getOrThrow(G.print(deferred, undefined)), "x")
+
+      // Without the declaration, a recursive void grammar must be skipped explicitly.
+      const undeclared: G.Grammar<void> = G.suspend(() =>
+        G.choice([G.literal("x"), undeclared.pipe(G.between("[", "]"))])
       )
+      assert.throws(() => G.seq(undeclared), /declare it with suspend\(thunk, \{ syntax: true \}\)/)
+      assert.deepEqual(G.diagnose(G.seq(undeclared.pipe(G.skip<void>(undefined)))), [])
     }))
 
   it.effect("retains ancestor scope checks for shared recursive grammars in either branch order", () =>
@@ -446,14 +447,14 @@ describe("diagnose", () => {
       assert.deepEqual(issues[0]!.path, ["steps", 1, "cases", 0, "grammar", "inner", "count"])
     }))
 
-  it.effect("reports paired dispatch case paths", () =>
+  it.effect("reports dispatch branch paths as choice options", () =>
     Effect.sync(() => {
       const grammar = G.dispatch("kind", [
         ["a", G.struct({ kind: G.literal("a").pipe(G.as("a" as const)), items: G.literal("").pipe(G.many()) })],
       ])
       const issues = G.diagnose(grammar)
       assert.equal(issues.length, 1)
-      assert.deepEqual(issues[0]!.path, ["cases", 0, "grammar", "steps", 1, "inner"])
+      assert.deepEqual(issues[0]!.path, ["options", 0, "steps", 1, "inner"])
     }))
 })
 

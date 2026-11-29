@@ -9,6 +9,7 @@ import {
   type Node,
   nodeOf,
   refine,
+  type RepeatBounds,
   resolve,
   type Suspension,
   type Value,
@@ -49,6 +50,15 @@ const parseCount = (state: State, count: Value, what: string): Result.Result<num
   if (!isCount(count)) return failAt(state, `a non-negative ${what}`)
   return Result.succeed(count)
 }
+
+const repeatRange = (
+  state: State,
+  bounds: RepeatBounds,
+  env: Frame | undefined,
+): Result.Result<readonly [number, number], void> =>
+  bounds._tag === "Between"
+    ? Result.succeed([bounds.min, bounds.max ?? Infinity])
+    : Result.map(parseCount(state, evaluate(bounds.count, env), "repeat count"), (count) => [count, count])
 
 const parseGrammar = (grammar: AnyGrammar, state: State, env: Frame | undefined): Result.Result<Value, void> => {
   const start = state.pos
@@ -116,11 +126,9 @@ const parseNode = (node: Node, state: State, env: Frame | undefined): Result.Res
       const close = parseGrammar(node.close, state, env)
       return Result.isFailure(close) ? close : inner
     }
-    case "Choice":
-    case "Dispatch": {
+    case "Choice": {
       const start = state.pos
-      const options = node._tag === "Choice" ? node.options : node.cases.map(({ grammar }) => grammar)
-      for (const option of options) {
+      for (const option of node.options) {
         const result = parseGrammar(option, state, env)
         if (Result.isSuccess(result)) return result
         state.pos = start
@@ -142,15 +150,12 @@ const parseNode = (node: Node, state: State, env: Frame | undefined): Result.Res
       return parseGrammar(matchCase.grammar, state, env)
     }
     case "Repeat": {
-      const min = parseCount(state, evaluate(node.min, env), "repeat count")
-      if (Result.isFailure(min)) return min
-      const max = node.max === undefined
-        ? Result.succeed(Infinity)
-        : parseCount(state, evaluate(node.max, env), "repeat count")
-      if (Result.isFailure(max)) return max
+      const range = repeatRange(state, node.bounds, env)
+      if (Result.isFailure(range)) return range
+      const [min, max] = range.success
       const values: Array<Value> = []
       let mark = state.pos
-      while (values.length < max.success) {
+      while (values.length < max) {
         const result = parseGrammar(node.inner, state, env)
         if (Result.isFailure(result)) break
         if (state.pos === mark) return failAt(state, "a repetition element that consumes input")
@@ -159,7 +164,7 @@ const parseNode = (node: Node, state: State, env: Frame | undefined): Result.Res
         if (Result.isFailure(parseGrammar(node.sep, state, env))) break
       }
       state.pos = mark
-      return values.length < min.success ? Result.fail(undefined) : Result.succeed(values)
+      return values.length < min ? Result.fail(undefined) : Result.succeed(values)
     }
     case "Transform":
     case "Filter": {

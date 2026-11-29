@@ -15,10 +15,14 @@ changes.
   sequences, and yield-free generators are neutral. String delimiters always
   impose the text domain, even `""`. Use `empty` for an absent delimiter.
 - `Silent` is removed. Syntax grammars produce `void`. Every `gen` yield binds a
-  slot, and omitted slots print with `undefined`. `gen` throws when an omitted
-  step provably produces a value; `diagnose` reports the rest that are not
-  structurally syntax-only, such as unresolved suspensions. Use `skip(printAs)`
-  to discard a value explicitly.
+  slot, and omitted slots print with `undefined`. Whether a grammar produces a
+  value is decided when it is built, and `gen`, `seq`, and `as` throw when an
+  omitted step can produce one. Use `skip(printAs)` to discard a value
+  explicitly.
+- `suspend` counts as value-producing, since its thunk cannot run at
+  construction. Declare a syntax-only recursive grammar with `suspend(thunk, {
+  name, syntax: true })`. The declaration is checked when the thunk resolves,
+  and a false one fails like a broken thunk.
 - Refs are opaque. Use `get(ref, key)` for dependent fields, including nested
   fields and array indices. Direct property access, coercion, and enumeration,
   including spread, throw during construction.
@@ -42,8 +46,9 @@ changes.
   first printable candidate. Both policies parse branches in order.
 - `choiceOn` and `choiceOnEntries` become `dispatch`. `matchValue` becomes
   `match`. These helpers and `taggedChoice` take `[key, grammar]` entries.
-  Integer-like keys are allowed. `taggedChoice` is derived from `dispatch` and
-  `transformOrFail`, so empty or duplicate cases report `dispatch` errors.
+  Integer-like keys are allowed. `taggedChoice` is derived from `dispatch` with
+  `{ [tag]: key, value }` branch layouts, so empty or duplicate cases report
+  `dispatch` errors and printing rejects extra fields.
 - Use `transform` for value-returning callbacks and `transformOrFail` for
   callbacks returning `Result` with string failures. `iso`, `partialIso`,
   `Fidelity`, and `auditFidelity` are removed. Transforms no longer take `is` or
@@ -79,8 +84,8 @@ changes.
   `RoundTrip` issues store `printed` as `Uint8Array` and display it as hex.
 - `diagnose` replaces `validate` without an alias. `prepare`, `Prepared`, and
   `GrammarValidationError` are removed. Issues have `_tag`, grammar-graph
-  `path`, and `message`. Tags are `OmittedValue`, `OutOfScopeRef`,
-  `EmptyRepetition`, and `InvalidSuspend`.
+  `path`, and `message`. Tags are `OutOfScopeRef`, `EmptyRepetition`, and
+  `InvalidSuspend`.
 - Diagnostics inspect structure without encode, decode, or predicate probes.
   They can resolve suspension thunks, report thunk failures, and terminate on
   recursive graphs. Empty-match analysis reports proven cases and leaves unknown
@@ -96,10 +101,10 @@ changes.
   synthetic frame. Their diagnostic paths use `open`, `inner`, and `close`.
   Supplied syntax retains its original print failure instead of an omitted-value
   error.
-- `optional` and `dispatch` use explicit `Optional` and `Dispatch` nodes.
-  Optional diagnostic paths use `inner`; dispatch paths use `["cases", i,
-  "grammar", ...]`. A rejected present optional value reports the inner
-  printer's issue directly. Dispatch print errors are unchanged.
+- `optional` uses an explicit `Optional` node; its diagnostic paths use `inner`.
+  A rejected present optional value reports the inner printer's issue directly.
+  `dispatch` is a `choice` that prints by tag, so its diagnostic paths use
+  `["options", i, ...]`. Dispatch print errors are unchanged.
 - The printer rejects a suspended grammar re-entered with the same value at any
   active depth. A nonproductive recursive choice branch can fall through instead
   of overflowing the stack.

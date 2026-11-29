@@ -269,7 +269,7 @@ describe("taggedChoice dispatches on its tag", () => {
       // SAFETY: malformed value deliberately exercises runtime validation.
       const malformed = G.print(g, { _tag: "word" } as never)
       assert.ok(Result.isFailure(malformed))
-      assert.match(malformed.failure.message, /value field/)
+      assert.match(malformed.failure.message, /^\.value: missing field$/)
     }))
 })
 

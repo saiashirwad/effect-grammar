@@ -1,4 +1,4 @@
-import { Equal, Predicate, Result, Schema } from "effect"
+import { Equal, Result, Schema } from "effect"
 
 import {
   as,
@@ -18,8 +18,8 @@ import {
   trivia,
 } from "./combinators.ts"
 import type { AnyGrammar, Domain, DomainOf, Grammar, MatchKey, Type, Value } from "./core.ts"
-import { preview } from "./errors.ts"
 import { constantSchema } from "./internal/derive.ts"
+import { sequence } from "./internal/generator.ts"
 import { prefixedBy } from "./internal/prefixed.ts"
 
 type Entries = ReadonlyArray<readonly [MatchKey, AnyGrammar]>
@@ -37,24 +37,12 @@ export function taggedChoice<const Tag extends string, const E extends Entries>(
 export function taggedChoice<Tag extends string>(tag: Tag, entries: Entries): AnyGrammar {
   if (tag === "value") throw new RangeError("taggedChoice: tag name \"value\" is reserved")
   type Branch = Readonly<Record<Tag, MatchKey>> & { readonly value: Value }
+  // Each branch is the layout { [tag]: key, value }, so printing checks the key and binds the value.
   const branches = entries.map(([key, grammar]) => {
-    const branch = transformNode<Value, Branch, Domain>(
-      // SAFETY: entries pair keys with grammars; only the payload type is erased.
-      grammar as Grammar<Value, Domain>,
-      // SAFETY: the computed field has exactly the supplied tag and key.
-      (value) => Result.succeed({ [tag]: key, value } as Branch),
-      (value) => {
-        if (!Predicate.isObject(value) || !Object.hasOwn(value, tag) || value[tag] !== key) {
-          return Result.fail(`expected an object with ${tag} equal to ${preview(key)}`)
-        }
-        if (!Object.hasOwn(value, "value")) return Result.fail("expected an object with a value field")
-        return Result.succeed(value.value)
-      },
-      (derive) => ({
-        _tag: "Struct",
-        fields: [[tag, { _tag: "Schema", schema: Schema.Literal(key) }], ["value", derive(grammar)]],
-      }),
-    )
+    const branch = sequence<Branch, Domain>("taggedChoice", { _tag: "ScopeId" }, [grammar], {
+      _tag: "Object",
+      fields: [[tag, { _tag: "Const", value: key }], ["value", { _tag: "Slot", slot: 0 }]],
+    })
     return [key, branch] as const
   })
   return dispatch(tag, branches)

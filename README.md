@@ -97,7 +97,13 @@ completed grammar. `G.filter` checks a predicate in both directions.
 
 You must include every value-producing yield in the return layout, or explicitly
 discard it by choosing a print representation with `G.skip(printAs)`.
-Syntax-only yields do not need to be returned.
+Syntax-only yields do not need to be returned. This also applies to `seq` and
+`as`, and is checked when the grammar is built.
+
+A suspended grammar cannot be inspected until it resolves, so `G.suspend` counts
+as value-producing. Declare a recursive syntax-only grammar with
+`G.suspend(thunk, { name, syntax: true })`; the declaration is checked when the
+thunk resolves.
 
 ## Values that depend on earlier values
 
@@ -378,8 +384,8 @@ of failing at the printer's final check.
 If your grammar behaves unexpectedly, `G.diagnose(grammar)` inspects its
 structure and reports:
 
-- Unreturned values.
 - Invalid reference scopes.
+- Broken suspensions, including `syntax: true` declarations that do not hold.
 - Unbounded repetitions whose items can match empty input.
 
 ```ts

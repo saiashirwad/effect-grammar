@@ -58,7 +58,7 @@ export const codecWith = <Input extends Schema.Top, D extends Domain>(
     options?: CodecOptions,
   ): Schema.Top {
     if (Schema.isSchema(targetOrOptions)) return adapt(grammar, targetOrOptions, options)
-    // SAFETY: the derived schema describes exactly the values the grammar parses, which are A.
+    // SAFETY: the derived schema's type is A. It checks structure, not printability, so it can accept more than parses.
     const target = valueSchema(grammar, domain) as Schema.Codec<A>
     return adapt(grammar, target, targetOrOptions)
   }

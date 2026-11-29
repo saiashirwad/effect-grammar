@@ -53,7 +53,8 @@ export const take = (count: Ref<number> | number): Grammar<string> =>
 
 export const seq = <const Parts extends ReadonlyArray<Grammar<void, Domain>>>(
   ...parts: Parts
-): Grammar<void, DomainOf<Parts[number]>> => sequence({ _tag: "ScopeId" }, parts, { _tag: "Const", value: undefined })
+): Grammar<void, DomainOf<Parts[number]>> =>
+  sequence("seq", { _tag: "ScopeId" }, parts, { _tag: "Const", value: undefined })
 
 type StructValue<Fields extends Readonly<Record<string, AnyGrammar>>> = {
   readonly [K in keyof Fields]: Type<Fields[K]>
@@ -65,6 +66,7 @@ export const struct = <const Fields extends Readonly<Record<string, AnyGrammar>>
   const scope: ScopeId = { _tag: "ScopeId" }
   const entries = Object.entries(fields)
   return sequence(
+    "struct",
     scope,
     entries.map(([, grammar]) => grammar),
     { _tag: "Object", fields: entries.map(([key], slot) => [key, { _tag: "Slot", slot }]) },
@@ -79,11 +81,14 @@ export const tuple = <const Elements extends ReadonlyArray<AnyGrammar>>(
   ...elements: Elements
 ): Grammar<TupleValue<Elements>, DomainOf<Elements[number]>> => {
   const scope: ScopeId = { _tag: "ScopeId" }
-  return sequence(scope, elements, { _tag: "Array", items: elements.map((_, slot) => ({ _tag: "Slot", slot })) })
+  return sequence("tuple", scope, elements, {
+    _tag: "Array",
+    items: elements.map((_, slot) => ({ _tag: "Slot", slot })),
+  })
 }
 
 export const as = <const V>(value: V) => <D extends Domain>(inner: Grammar<void, D>): Grammar<V, D> =>
-  sequence({ _tag: "ScopeId" }, [inner], { _tag: "Const", value })
+  sequence("as", { _tag: "ScopeId" }, [inner], { _tag: "Const", value })
 
 export const between =
   <Open extends Delimiter, Close extends Delimiter>(open: Open, close: Close) =>
@@ -116,7 +121,7 @@ export const choice = <const Grammars extends Options>(
   options: Grammars,
   policy?: ChoiceOptions,
 ): Grammar<Type<Grammars[number]>, DomainOf<Grammars[number]>> =>
-  make({ _tag: "Choice", options, print: policy?.print ?? "roundTrip" })
+  make({ _tag: "Choice", options, print: policy?.print === "first" ? { _tag: "First" } : { _tag: "RoundTrip" } })
 
 type Entries = ReadonlyArray<readonly [MatchKey, AnyGrammar]>
 
@@ -145,7 +150,12 @@ export const dispatch = <const Tag extends string, const E extends Entries>(
   tag: Tag,
   entries: E & TaggedEntries<Tag, E>,
 ): Grammar<EntryOutput<E>, DomainOf<E[number][1]>> => {
-  return make({ _tag: "Dispatch", tag, cases: cases(entries, "dispatch") })
+  const branches = cases(entries, "dispatch")
+  return make({
+    _tag: "Choice",
+    options: branches.map(({ grammar }) => grammar),
+    print: { _tag: "Tag", tag, keys: branches.map(({ key }) => key) },
+  })
 }
 
 type CompleteEntries<K extends MatchKey, E extends Entries> = Exclude<K, E[number][0]> extends never ? E : never
@@ -173,13 +183,7 @@ const repeatNode =
     if (max !== undefined && (!isCount(max) || max < min)) {
       throw new RangeError(`${where}: max must be a safe integer >= min`)
     }
-    return make({
-      _tag: "Repeat",
-      inner,
-      sep,
-      min: { _tag: "Const", value: min },
-      max: max === undefined ? undefined : { _tag: "Const", value: max },
-    })
+    return make({ _tag: "Repeat", inner, sep, bounds: { _tag: "Between", min, max } })
   }
 
 export const many = (options?: RepeatOptions) => repeatNode("many", empty, options)
@@ -189,8 +193,7 @@ export const sepBy = <S extends Delimiter>(separator: S, options?: RepeatOptions
 
 export const repeat =
   (count: Ref<number> | number) => <A, D extends Domain>(inner: Grammar<A, D>): Grammar<ReadonlyArray<A>, D> => {
-    const expr = countExpr(count, "repeat")
-    return make({ _tag: "Repeat", inner, sep: empty, min: expr, max: expr })
+    return make({ _tag: "Repeat", inner, sep: empty, bounds: { _tag: "Exactly", count: countExpr(count, "repeat") } })
   }
 
 export interface TransformOptions<A, B> {
@@ -250,14 +253,25 @@ export function filter<A>(predicate: (value: A) => boolean, name: string) {
 }
 
 export const skip = <A>(printAs: A) => <D extends Domain>(inner: Grammar<A, D>): Grammar<void, D> =>
-  make({ _tag: "Skip", inner, printAs, hidden: false })
+  make({ _tag: "Skip", inner, printAs })
 
-export const suspend = <A, D extends Domain = "text">(thunk: () => Grammar<A, D>, name?: string): Grammar<A, D> =>
-  make({ _tag: "Suspend", thunk, name })
+export interface SuspendOptions {
+  readonly name?: string | undefined
+  /**
+   * Declares that the suspended grammar produces no value, so a gen may omit it. The thunk cannot
+   * run at construction, so this is checked when it resolves.
+   */
+  readonly syntax?: boolean | undefined
+}
 
-const hiddenWhitespace = (expression: RegExp, name: string, printAs: string): Grammar<void> =>
-  make({ _tag: "Skip", inner: regex(expression, name), printAs, hidden: true })
+export const suspend = <A, D extends Domain = "text">(
+  thunk: () => Grammar<A, D>,
+  options?: string | SuspendOptions,
+): Grammar<A, D> => {
+  const { name, syntax } = Predicate.isString(options) ? { name: options, syntax: false } : options ?? {}
+  return make({ _tag: "Suspend", thunk, name, syntax: syntax ?? false })
+}
 
-export const trivia = hiddenWhitespace(/\s*/, "trivia", "")
+export const trivia = regex(/\s*/, "trivia").pipe(skip(""))
 export const space = literal(" ")
-export const spaces = hiddenWhitespace(/\s+/, "whitespace", " ")
+export const spaces = regex(/\s+/, "whitespace").pipe(skip(" "))

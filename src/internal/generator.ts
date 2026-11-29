@@ -9,29 +9,19 @@ import {
   type Expr,
   type Grammar,
   isGrammar,
+  isSyntax,
   make,
   type Node,
+  nodeOf,
   Ref,
+  type ReturnLayout,
   type ScopeId,
   type Value,
+  type ValuePath,
 } from "../core.ts"
 import { exceptionMessage, type PrintIssue } from "../errors.ts"
 import { describeStep } from "./describe.ts"
 import { atPath, catchResult, inspect } from "./runtime.ts"
-import { cachedSyntaxVerdict } from "./syntax.ts"
-
-type ValuePath = ReadonlyArray<string | number>
-
-export interface SequenceStep {
-  readonly grammar: AnyGrammar
-  readonly path: ValuePath | undefined
-}
-
-export type ReturnLayout =
-  | { readonly _tag: "Slot"; readonly slot: number }
-  | { readonly _tag: "Const"; readonly value: Value }
-  | { readonly _tag: "Object"; readonly fields: ReadonlyArray<readonly [string, ReturnLayout]> }
-  | { readonly _tag: "Array"; readonly items: ReadonlyArray<ReturnLayout> }
 
 interface Scope {
   readonly id: ScopeId
@@ -114,7 +104,18 @@ export const get = <A, K extends keyof A>(ref: Ref<A>, key: K): Ref<A[K]> => {
   return refFor({ _tag: "Prop", object: expr, key }, scope)
 }
 
+const omittedValue = (where: string, grammar: AnyGrammar, slot: number): Error => {
+  const hint = nodeOf(grammar)._tag === "Suspend"
+    ? "; if the suspended grammar produces no value, declare it with suspend(thunk, { syntax: true })"
+    : ""
+  return new Error(
+    `${where}: ${describeStep(grammar, slot)} is parsed but not returned; return it, or discard it with skip${hint}`,
+  )
+}
+
+/** Builds a Sequence node. Every omitted step must produce no value, so printing never has to invent one. */
 const compileSequence = (
+  where: string,
   scope: ScopeId,
   grammars: ReadonlyArray<AnyGrammar>,
   output: ReturnLayout,
@@ -125,7 +126,7 @@ const compileSequence = (
       case "Slot":
         if (paths[layout.slot] !== undefined) {
           throw new Error(
-            `gen: ${
+            `${where}: ${
               describeStep(grammars[layout.slot]!, layout.slot)
             } is returned twice, so printing could not tell which copy to read`,
           )
@@ -142,6 +143,9 @@ const compileSequence = (
     }
   }
   collect(output, [])
+  for (const [slot, grammar] of grammars.entries()) {
+    if (paths[slot] === undefined && !isSyntax(grammar)) throw omittedValue(where, grammar, slot)
+  }
   return {
     _tag: "Sequence",
     scope,
@@ -151,10 +155,11 @@ const compileSequence = (
 }
 
 export const sequence = <A, D extends Domain>(
+  where: string,
   scope: ScopeId,
   grammars: ReadonlyArray<AnyGrammar>,
   output: ReturnLayout,
-): Grammar<A, D> => make(compileSequence(scope, grammars, output))
+): Grammar<A, D> => make(compileSequence(where, scope, grammars, output))
 
 const captureOutput = (value: Value, scope: ScopeId, active: WeakSet<object> = new WeakSet()): ReturnLayout => {
   if (isRef(value)) {
@@ -238,15 +243,7 @@ export const gen = <Y extends AnyGrammar, R>(run: () => Generator<Y, R, unknown>
       const slot = grammars.push(grammar) - 1
       result = iterator.next(refFor({ _tag: "Ref", scope: scope.id, slot }, scope))
     }
-    const node = compileSequence(scope.id, grammars, captureOutput(result.value, scope.id))
-    for (const [slot, step] of node.steps.entries()) {
-      if (step.path === undefined && cachedSyntaxVerdict(step.grammar) === "no") {
-        throw new Error(
-          `gen: ${describeStep(step.grammar, slot)} is parsed but not returned; return it, or discard it with skip`,
-        )
-      }
-    }
-    return make(node)
+    return make(compileSequence("gen", scope.id, grammars, captureOutput(result.value, scope.id)))
   } finally {
     scope.open = false
   }

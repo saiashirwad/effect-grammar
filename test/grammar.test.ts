@@ -200,21 +200,46 @@ describe("gen", () => {
       )
     }))
 
-  it.effect("reports an omitted suspension that is unresolved at construction, and fails to print it", () =>
+  it.effect("rejects an omitted suspension unless it is declared syntax-only", () =>
     Effect.sync(() => {
       const digits = G.suspend(() => G.regex(/\d+/), "digits")
+      assert.throws(
+        () =>
+          G.gen(function*() {
+            const a = yield* G.integer
+            yield* G.literal(",")
+            yield* digits
+            return { a }
+          }),
+        /gen: step 3 \(digits\) is parsed but not returned; .*suspend\(thunk, \{ syntax: true \}\)/,
+      )
+    }))
+
+  it.effect("checks a syntax-only suspension when it resolves", () =>
+    Effect.sync(() => {
+      const comma = G.suspend(() => G.literal(","), { name: "comma", syntax: true })
       const g = G.gen(function*() {
         const a = yield* G.integer
-        yield* G.literal(",")
-        yield* digits
+        yield* comma
         return { a }
       })
-      assert.deepEqual(parseOk(g, "1,2"), { a: 1 })
-      assert.deepEqual(
-        G.diagnose(g).map((issue) => issue.message),
-        ["gen: step 3 (digits) is parsed but not returned; return it, or discard it with skip"],
+      assert.deepEqual(parseOk(g, "1,"), { a: 1 })
+      assert.equal(printOk(g, { a: 1 }), "1,")
+
+      const lying = G.suspend(() => G.regex(/\d+/), { name: "lying", syntax: true })
+      const h = G.gen(function*() {
+        const a = yield* G.integer
+        yield* lying
+        return { a }
+      })
+      assert.match(
+        parseFail(h, "1 2").message,
+        /suspend "lying": declared syntax-only, but its grammar produces a value/,
       )
-      assert.match(printFail(g, { a: 1 }).message, /step 3 \(digits\): parsed but not returned/)
+      assert.deepEqual(
+        G.diagnose(h).map(({ _tag, path }) => ({ _tag, path })),
+        [{ _tag: "InvalidSuspend", path: ["steps", 1] }],
+      )
     }))
 
   it.effect("constructs and prints omitted syntax-only steps", () =>

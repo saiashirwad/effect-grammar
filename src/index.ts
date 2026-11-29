@@ -26,6 +26,7 @@ export {
   struct,
   suffix,
   suspend,
+  type SuspendOptions,
   take,
   transform,
   type TransformOptions,
