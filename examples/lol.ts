@@ -1,7 +1,6 @@
 import { Console, Effect, Result, Schema } from "effect"
 
 import * as G from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))
 
@@ -22,7 +21,7 @@ const attempt = (run: () => string): string => {
 const header = G.gen(function*() {
   const kind = yield* G.literals("raw", "pair")
   yield* G.literal(":")
-  const size = yield* G.integer.pipe(G.filter((n: number) => n >= 0 && n <= 16, "a size from 0 to 16"))
+  const size = yield* G.integer.pipe(G.via(Schema.isBetween({ minimum: 0, maximum: 16 })))
   return { kind, size }
 })
 
@@ -30,24 +29,21 @@ const frame = G.gen(function*() {
   const h = yield* header
   yield* G.literal("#")
   const body = yield* G.match(
-    G.get(h, "kind"),
-    [
-      ["raw", G.take(G.get(h, "size"))],
-      [
-        "pair",
-        G.gen(function*() {
-          const name = yield* G.regex(/[a-z]+/, "name")
-          yield* G.literal("=")
-          const value = yield* G.take(G.get(h, "size"))
-          return { name, value }
-        }),
-      ],
-    ] as const,
+    h.kind,
+    {
+      raw: G.take(h.size),
+      pair: G.gen(function*() {
+        const name = yield* G.regex(/[a-z]+/, "name")
+        yield* G.literal("=")
+        const value = yield* G.take(h.size)
+        return { name, value }
+      }),
+    },
   )
   return { h, body }
 })
 
-const Frame = GrammarSchema.codec(frame, { identifier: "Frame" })
+const Frame = G.codec(frame, { identifier: "Frame" })
 
 Effect.gen(function*() {
   yield* Console.log("parse   :", show(G.parse(frame, "raw:5#hello")))

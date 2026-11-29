@@ -3,19 +3,22 @@ import { Console, Effect, Schema, SchemaIssue } from "effect"
 import * as B from "../src/binary.ts"
 import * as G from "../src/index.ts"
 
+const flags = B.bits({ qr: 1, opcode: 4, aa: 1, tc: 1, rd: 1, ra: 1, z: 3, rcode: 4 })
+
+// The raw 12-byte header, counts included.
 const header = G.gen(function*() {
   const id = yield* B.uint16
-  const flags = yield* B.bits({ qr: 1, opcode: 4, aa: 1, tc: 1, rd: 1, ra: 1, z: 3, rcode: 4 })
+  const bits = yield* flags
   const qdcount = yield* B.uint16
   const ancount = yield* B.uint16
   const nscount = yield* B.uint16
   const arcount = yield* B.uint16
-  return { id, flags, qdcount, ancount, nscount, arcount }
+  return { id, flags: bits, qdcount, ancount, nscount, arcount }
 })
 
 const label = B.uint8.pipe(
-  G.filter((length: number) => length >= 1 && length <= 63, "label length"),
-  B.lengthPrefixed,
+  G.via(Schema.isBetween({ minimum: 1, maximum: 63 })),
+  G.lengthPrefixed,
   B.ascii,
 )
 
@@ -25,14 +28,22 @@ const question = G.struct({
   qclass: B.uint16,
 })
 
+// qdcount sits before ancount, nscount and arcount, so no length prefix can own it. It is derived
+// from the question list, and the value carries no count.
 const query = G.gen(function*() {
-  const head = yield* header
-  const questions = yield* question.pipe(G.repeat(G.get(head, "qdcount")))
-  return { header: head, questions }
+  const id = yield* B.uint16
+  const bits = yield* flags
+  const qdcount = yield* B.uint16
+  const ancount = yield* B.uint16
+  const nscount = yield* B.uint16
+  const arcount = yield* B.uint16
+  const questions = yield* question.pipe(G.repeat(qdcount))
+  yield* G.derive(qdcount, questions, (all) => all.length)
+  return { header: { id, flags: bits, ancount, nscount, arcount }, questions }
 })
 
-export const HeaderFromUint8Array = B.codec(header, { identifier: "DnsHeader" })
-export const QueryFromUint8Array = B.codec(query, { identifier: "DnsQuery" })
+export const HeaderFromUint8Array = G.codec(header, { identifier: "DnsHeader" })
+export const QueryFromUint8Array = G.codec(query, { identifier: "DnsQuery" })
 
 const formatIssue = SchemaIssue.makeFormatterDefault()
 
@@ -86,10 +97,13 @@ Effect.gen(function*() {
   const encoded = yield* Schema.encodeEffect(QueryFromUint8Array)(decoded)
   yield* Console.log(`encode  ${B.hex(encoded)}\n`)
 
-  yield* Schema.encodeEffect(QueryFromUint8Array)({
+  const twoQuestions = yield* Schema.encodeEffect(QueryFromUint8Array)({
     ...decoded,
-    header: { ...decoded.header, qdcount: 2 },
-  }).pipe(report("qdcount 2, one question"))
+    questions: [...decoded.questions, ...decoded.questions],
+  })
+  yield* Console.log(`two     qdcount ${twoQuestions[5]}`)
+
+  yield* Schema.decodeEffect(QueryFromUint8Array)(packet.with(5, 2)).pipe(report("qdcount 2, one question"))
 
   yield* Schema.decodeEffect(HeaderFromUint8Array)(packet.slice(0, 7)).pipe(report("7-byte header"))
 

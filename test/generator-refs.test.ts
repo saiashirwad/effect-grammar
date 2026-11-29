@@ -41,14 +41,11 @@ describe("opaque generator refs and return layouts", () => {
     Effect.sync(() => {
       const grammar = G.gen(function*() {
         const h = yield* G.choice([header, header])
-        const layout = G.get(h, "layout")
-        const size = G.get(layout, "size")
+        const layout = h.layout
+        const size = layout.size
         const body = yield* G.match(
-          G.get(layout, "kind"),
-          [
-            ["text", G.take(size)],
-            ["bits", G.regex(/[01]/, "bit").pipe(G.repeat(size))],
-          ] as const,
+          layout.kind,
+          { text: G.take(size), bits: G.regex(/[01]/, "bit").pipe(G.repeat(size)) },
         )
         return { packet: { header: h }, body }
       })
@@ -74,8 +71,8 @@ describe("opaque generator refs and return layouts", () => {
     Effect.sync(() => {
       const grammar = G.gen(function*() {
         const counts = yield* G.tuple(G.integer.pipe(G.suffix(":")))
-        const body = yield* G.take(G.get(counts, 0))
-        const tail = yield* G.regex(/[01]/).pipe(G.repeat(G.get(counts, "length")))
+        const body = yield* G.take(counts[0])
+        const tail = yield* G.regex(/[01]/).pipe(G.repeat(counts.length))
         return { counts, body, tail }
       })
       const value: G.Type<typeof grammar> = { counts: [2], body: "ab", tail: ["1"] }
@@ -87,7 +84,7 @@ describe("opaque generator refs and return layouts", () => {
     Effect.sync(() => {
       const grammar = G.gen(function*() {
         const header = yield* G.struct({ size: G.integer.pipe(G.suffix(":")) })
-        const size = G.get(header, "size")
+        const size = header.size
         const body = yield* G.gen(function*() {
           const count = yield* G.integer.pipe(G.suffix(":"))
           const value = yield* G.take(size).pipe(
@@ -113,7 +110,7 @@ describe("opaque generator refs and return layouts", () => {
         () =>
           G.gen(function*() {
             const h = yield* header
-            return { nested: [G.get(G.get(h, "layout"), "size")] }
+            return { nested: [h.layout.size] }
           }),
         /property ref; return the whole bound ref/,
       )
@@ -135,7 +132,7 @@ describe("opaque generator refs and return layouts", () => {
       })
     }))
 
-  it.effect("rejects direct field reads with a pointer to get", () =>
+  it.effect("reads fields as refs and leaves symbols and prototype keys alone", () =>
     Effect.gen(function*() {
       let bound: unknown
       const grammar = G.gen(function*() {
@@ -148,19 +145,17 @@ describe("opaque generator refs and return layouts", () => {
           readonly [Symbol.iterator]?: unknown
           readonly [Symbol.toPrimitive]?: unknown
         } = h as never
-        assert.throws(() => loose.layout, {
-          name: "TypeError",
-          message: /has no fields until parse or print time; use Grammar\.get\(ref, "layout"\)/,
-        })
+        assert.ok(loose.layout instanceof Object)
+        assert.throws(() => Number(loose.layout), /Grammar\.Ref has no value/)
         // oxlint-disable-next-line typescript/no-misused-spread -- Deliberately exercise runtime rejection.
         assert.throws(() => ({ ...h }), /cannot be spread or enumerated/)
         assert.equal(loose[Symbol.iterator], undefined)
         assert.ok(loose[Symbol.toPrimitive] instanceof Function)
-        assert.equal(loose.then, undefined)
-        assert.equal(loose.toJSON, undefined)
+        assert.ok(loose.then instanceof Object)
+        assert.ok(loose.toJSON instanceof Object)
         assert.equal(loose.constructor.name, "RefImpl")
         bound = h
-        const body = yield* G.take(G.get(G.get(h, "layout"), "size"))
+        const body = yield* G.take(h.layout.size)
         return { h, body }
       })
       assert.equal(yield* Effect.promise(() => Promise.resolve(bound)), bound)

@@ -1,7 +1,8 @@
-import { Result } from "effect"
+import { Equal, Predicate, Result } from "effect"
 
 import {
   type AnyGrammar,
+  builtDomain,
   caseFor,
   type Domain,
   type Grammar,
@@ -9,12 +10,14 @@ import {
   type Node,
   nodeOf,
   refine,
+  type RepeatBounds,
   resolve,
   type Suspension,
+  type Unmixed,
   type Value,
 } from "./core.ts"
 import { exceptionMessage, ParseError, preview } from "./errors.ts"
-import { fromByteString } from "./internal/bytes.ts"
+import { fromByteString, toByteString } from "./internal/bytes.ts"
 import { describe } from "./internal/describe.ts"
 import { assembleOutput, evaluate, type Frame, frame, Unbound } from "./internal/generator.ts"
 import { catchResult } from "./internal/runtime.ts"
@@ -49,6 +52,15 @@ const parseCount = (state: State, count: Value, what: string): Result.Result<num
   if (!isCount(count)) return failAt(state, `a non-negative ${what}`)
   return Result.succeed(count)
 }
+
+const repeatRange = (
+  state: State,
+  bounds: RepeatBounds,
+  env: Frame | undefined,
+): Result.Result<readonly [number, number], void> =>
+  bounds._tag === "Between"
+    ? Result.succeed([bounds.min, bounds.max ?? Infinity])
+    : Result.map(parseCount(state, evaluate(bounds.count, env), "repeat count"), (count) => [count, count])
 
 const parseGrammar = (grammar: AnyGrammar, state: State, env: Frame | undefined): Result.Result<Value, void> => {
   const start = state.pos
@@ -108,6 +120,15 @@ const parseNode = (node: Node, state: State, env: Frame | undefined): Result.Res
       const value = assembleOutput(node.output, local)
       return value === Unbound ? failAt(state, "a bound generator result") : Result.succeed(value)
     }
+    case "Derive": {
+      const target = evaluate(node.target, env)
+      const source = evaluate(node.source, env)
+      if (target === Unbound || source === Unbound) return failAt(state, `a bound ${node.field}`)
+      const computed = node.compute(source)
+      return Equal.equals(computed, target)
+        ? Result.void
+        : failAt(state, `${node.field} to equal its derived value ${preview(computed)}, got ${preview(target)}`)
+    }
     case "Surrounded": {
       const open = parseGrammar(node.open, state, env)
       if (Result.isFailure(open)) return open
@@ -116,11 +137,9 @@ const parseNode = (node: Node, state: State, env: Frame | undefined): Result.Res
       const close = parseGrammar(node.close, state, env)
       return Result.isFailure(close) ? close : inner
     }
-    case "Choice":
-    case "Dispatch": {
+    case "Choice": {
       const start = state.pos
-      const options = node._tag === "Choice" ? node.options : node.cases.map(({ grammar }) => grammar)
-      for (const option of options) {
+      for (const option of node.options) {
         const result = parseGrammar(option, state, env)
         if (Result.isSuccess(result)) return result
         state.pos = start
@@ -142,15 +161,12 @@ const parseNode = (node: Node, state: State, env: Frame | undefined): Result.Res
       return parseGrammar(matchCase.grammar, state, env)
     }
     case "Repeat": {
-      const min = parseCount(state, evaluate(node.min, env), "repeat count")
-      if (Result.isFailure(min)) return min
-      const max = node.max === undefined
-        ? Result.succeed(Infinity)
-        : parseCount(state, evaluate(node.max, env), "repeat count")
-      if (Result.isFailure(max)) return max
+      const range = repeatRange(state, node.bounds, env)
+      if (Result.isFailure(range)) return range
+      const [min, max] = range.success
       const values: Array<Value> = []
       let mark = state.pos
-      while (values.length < max.success) {
+      while (values.length < max) {
         const result = parseGrammar(node.inner, state, env)
         if (Result.isFailure(result)) break
         if (state.pos === mark) return failAt(state, "a repetition element that consumes input")
@@ -159,7 +175,7 @@ const parseNode = (node: Node, state: State, env: Frame | undefined): Result.Res
         if (Result.isFailure(parseGrammar(node.sep, state, env))) break
       }
       state.pos = mark
-      return values.length < min.success ? Result.fail(undefined) : Result.succeed(values)
+      return values.length < min ? Result.fail(undefined) : Result.succeed(values)
     }
     case "Transform":
     case "Filter": {
@@ -244,17 +260,45 @@ export const parseWithEnv = (
       line: domain === "bytes" ? undefined : before.split("\n").length,
       column: domain === "bytes" ? undefined : before.length - before.lastIndexOf("\n"),
       expected: [...expected],
-      found: code === undefined ? undefined : String.fromCodePoint(code),
+      found: code === undefined ? undefined : domain === "bytes" ? code : String.fromCodePoint(code),
     }),
   )
 }
 
+const unreadable = (message: string): ParseError =>
+  new ParseError({ pos: 0, line: undefined, column: undefined, expected: [message], found: undefined })
+
+export type InputOf<D extends Domain> =
+    [D] extends [never] ? string | Uint8Array
+  : [D] extends ["bytes"] ? Uint8Array
+  : string
+
 export const parseDomain = <A, D extends Domain>(
   grammar: Grammar<A, D>,
   input: string,
-  domain: Domain = "text",
+  domain: Domain,
 ): Result.Result<A, ParseError> =>
   // SAFETY: interpreting Grammar<A> preserves its output type across every node.
   parseWithEnv(grammar, input, undefined, domain) as Result.Result<A, ParseError>
 
-export const parse: <A>(grammar: Grammar<A, "text">, input: string) => Result.Result<A, ParseError> = parseDomain
+/** Parses text or bytes. A neutral grammar takes its domain from the input. */
+export const parse = <A, D extends Domain>(
+  grammar: Grammar<A, D> & Unmixed<D>,
+  input: InputOf<D>,
+): Result.Result<A, ParseError> => {
+  // The input picks the domain, so parsing never runs a suspension thunk early.
+  const domain: Domain = Predicate.isString(input) ? "text" : "bytes"
+  const built = builtDomain(grammar)
+  if (built !== undefined && built !== domain) {
+    return Result.fail(unreadable(`${built === "text" ? "a string" : "a Uint8Array"} input`))
+  }
+  if (Predicate.isString(input)) return parseDomain(grammar, input, domain)
+  if (!Predicate.isUint8Array(input)) return Result.fail(unreadable("a Uint8Array input"))
+  return Result.flatMap(
+    catchResult(
+      () => Result.succeed(toByteString(input)),
+      (error) => unreadable(`readable bytes: ${exceptionMessage(error)}`),
+    ),
+    (binary) => parseDomain(grammar, binary, domain),
+  )
+}

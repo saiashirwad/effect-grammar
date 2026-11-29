@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 
 import * as G from "../src/index.ts"
+import { parseFail } from "./helpers.ts"
 
 const word = G.regex(/[a-z]+/, "word")
 
@@ -86,10 +87,7 @@ describe("diagnose", () => {
   it.effect("does not claim a fallible transform matches empty", () =>
     Effect.sync(() => {
       const nonempty = G.regex(/x*/, "xs").pipe(
-        G.transformOrFail({
-          decode: (value) => (value === "" ? Result.fail("at least one x") : Result.succeed(value)),
-          encode: Result.succeed,
-        }),
+        G.via(Schema.String.check(Schema.isMinLength(1))),
       )
       const grammar = nonempty.pipe(G.label("nonempty xs"), G.many())
 
@@ -101,6 +99,7 @@ describe("diagnose", () => {
     Effect.sync(() => {
       const empty = G.regex(/x*/, "xs").pipe(
         G.transform({
+          to: Schema.String,
           decode: () => "x",
           encode: () => "",
         }),
@@ -151,43 +150,22 @@ describe("diagnose", () => {
       assert.equal(G.diagnose(G.choice([delayed!, delayed!])).length, 1)
     }))
 
-  it.effect("has nothing to report for duplicate match keys, which match rejects on construction", () =>
+  it.effect("checks an omitted suspension when it resolves, not at construction", () =>
     Effect.sync(() => {
-      const selector = G.choice([G.literal("a").pipe(G.as(1)), G.literal("b").pipe(G.as(2))])
-      assert.throws(
-        () =>
-          G.gen(function*() {
-            const kind = yield* selector
-            const value = yield* G.match(
-              kind,
-              [
-                [1, G.integer],
-                [1, G.integer],
-                [2, G.integer],
-              ] as const,
-            )
-            return { kind, value }
-          }),
-        /match: duplicate key 1/,
-      )
-    }))
-
-  it.effect("reports a step that is parsed but not returned when gen could not prove it", () =>
-    Effect.sync(() => {
-      // Unresolved when gen is built, so only diagnose sees that it produces a value.
-      const later = G.suspend(() => word, "word")
+      let calls = 0
+      const later = G.suspend(() => {
+        calls++
+        return word
+      }, "word")
       const grammar = G.gen(function*() {
         yield* later
         yield* G.literal(":")
         const port = yield* G.integer
         return { port }
       })
-
-      const issues = G.diagnose(grammar)
-      assert.equal(issues.length, 1)
-      assert.equal(issues[0]!._tag, "OmittedValue")
-      assert.deepEqual(issues[0]!.path, ["steps", 0])
-      assert.match(issues[0]!.message, /gen: step 1 \(word\) is parsed but not returned/)
+      assert.equal(calls, 0)
+      assert.match(parseFail(grammar, "x:1").message, /gen: step 1 \(word\) is parsed but not returned/)
+      assert.deepEqual(G.diagnose(grammar).map(({ _tag }) => _tag), ["InvalidSuspend"])
     }))
 
   it.effect("accepts an omitted dependent skip without evaluating its ref", () =>
@@ -208,6 +186,7 @@ describe("diagnose", () => {
       const calls = { encode: 0, decode: 0, predicate: 0 }
       const opaque = G.empty.pipe(
         G.transform<void, void>({
+          to: Schema.Void,
           decode: () => {
             calls.decode++
           },
@@ -222,14 +201,9 @@ describe("diagnose", () => {
           return true
         }, "accepts undefined"),
       )
-      const omitted = G.seq(opaque, filtered)
-      assert.deepEqual(
-        G.diagnose(omitted).map(({ _tag, path }) => ({ _tag, path })),
-        [
-          { _tag: "OmittedValue", path: ["steps", 0] },
-          { _tag: "OmittedValue", path: ["steps", 1] },
-        ],
-      )
+      // A transform or filter may produce a value, so it cannot be omitted without skip.
+      assert.throws(() => G.seq(opaque, filtered), /seq: step 1 \(transform\) is parsed but not returned/)
+      assert.throws(() => G.seq(filtered), /seq: step 1 \(accepts undefined\) is parsed but not returned/)
       assert.deepEqual(
         G.diagnose(G.seq(opaque.pipe(G.skip<void>(undefined)), filtered.pipe(G.skip<void>(undefined)))),
         [],
@@ -245,13 +219,20 @@ describe("diagnose", () => {
       const syntax = G.seq(
         G.optional(G.literal("a")),
         G.choice([G.literal("b"), word.pipe(G.skip("word"))]),
-        G.choice([G.literal("c"), G.empty], { print: "roundTrip" }),
-        G.suspend(() => G.seq(G.literal("d"), G.trivia)).pipe(G.between("[", "]"), G.label("syntax")),
+        G.choice([G.literal("c"), G.empty], { backtrack: "roundTrip" }),
+        G.suspend(() => G.seq("d", G.whitespace())).pipe(
+          G.between("[", "]"),
+          G.label("syntax"),
+        ),
       )
       assert.deepEqual(G.diagnose(syntax), [])
 
       for (
-        const value of [G.optional(word), G.choice([G.empty, word]), G.choice([G.empty, word], { print: "roundTrip" })]
+        const value of [
+          G.optional(word),
+          G.choice([G.empty, word]),
+          G.choice([G.empty, word], { backtrack: "roundTrip" }),
+        ]
       ) {
         assert.throws(
           () =>
@@ -269,14 +250,8 @@ describe("diagnose", () => {
         () =>
           G.gen(function*() {
             const kind = yield* G.literals("a", "b")
-            yield* G.match(kind, [
-              ["a", G.literal("!")],
-              ["b", G.optional(word.pipe(G.skip("word")))],
-            ])
-            yield* G.match(kind, [
-              ["a", G.empty],
-              ["b", word],
-            ])
+            yield* G.match(kind, { a: G.literal("!"), b: G.optional(word.pipe(G.skip("word"))) })
+            yield* G.match(kind, { a: G.empty, b: word })
             return kind
           }),
         /gen: step 3 \(match\) is parsed but not returned/,
@@ -326,6 +301,7 @@ describe("diagnose", () => {
       let calls = 0
       const delimiter = G.literal("!").pipe(
         G.transform<void, void>({
+          to: Schema.Void,
           decode: () => {
             calls++
           },
@@ -343,7 +319,10 @@ describe("diagnose", () => {
       assert.equal(Result.getOrThrow(G.parse(grammar, "[!x!]")), undefined)
       assert.equal(Result.getOrThrow(G.print(grammar, undefined)), "[!x!]")
       // Wrapping an opaque output does not make that output safe to omit.
-      assert.equal(G.diagnose(G.seq(delimiter.pipe(G.between("[", "]"))))[0]!._tag, "OmittedValue")
+      assert.throws(
+        () => G.seq(delimiter.pipe(G.between("[", "]"))),
+        /seq: step 1 \(surrounded\) is parsed but not returned/,
+      )
     }))
 
   it.effect("reports throwing suspensions under repetition and omitted steps without throwing", () =>
@@ -360,10 +339,7 @@ describe("diagnose", () => {
 
       assert.deepEqual(
         G.diagnose(G.seq(broken)).map(({ _tag, path }) => ({ _tag, path })),
-        [
-          { _tag: "OmittedValue", path: ["steps", 0] },
-          { _tag: "InvalidSuspend", path: ["steps", 0] },
-        ],
+        [{ _tag: "InvalidSuspend", path: ["steps", 0] }],
       )
       assert.equal(calls, 2)
       // Queries can short-circuit, but graph inspection must still visit every branch.
@@ -376,11 +352,11 @@ describe("diagnose", () => {
         ],
       )
       assert.equal(calls, 3)
-      assert.equal(G.diagnose(broken.pipe(G.optional, G.skip<void>(undefined)))[0]!._tag, "InvalidSuspend")
+      assert.equal(G.diagnose(broken.pipe(G.optional(), G.skip<void>(undefined)))[0]!._tag, "InvalidSuspend")
       assert.equal(G.diagnose(broken.pipe(G.repeat(0)))[0]!._tag, "InvalidSuspend")
     }))
 
-  it.effect("terminates on valid recursive values and conservatively rejects omitted recursive output", () =>
+  it.effect("terminates on valid recursive values and infers recursive syntax", () =>
     Effect.sync(() => {
       type Tree = number | ReadonlyArray<Tree>
       const tree: G.Grammar<Tree> = G.suspend(
@@ -390,23 +366,16 @@ describe("diagnose", () => {
       assert.deepEqual(G.diagnose(tree), [])
       assert.deepEqual(G.diagnose(tree.pipe(G.many())), [])
 
-      const recursiveSyntax: G.Grammar<void> = G.suspend(() =>
-        G.choice([G.literal("x"), recursiveSyntax.pipe(G.between("[", "]"))])
+      const recursiveSyntax: G.Grammar<void> = G.suspend(
+        () => G.choice([G.literal("x"), recursiveSyntax.pipe(G.between("[", "]"))]),
       )
       assert.deepEqual(G.diagnose(recursiveSyntax), [])
-      assert.deepEqual(
-        G.diagnose(G.seq(recursiveSyntax)).map(({ _tag, path }) => ({ _tag, path })),
-        [{ _tag: "OmittedValue", path: ["steps", 0] }],
-      )
-      assert.deepEqual(G.diagnose(G.seq(recursiveSyntax.pipe(G.skip<void>(undefined)))), [])
-      // Resolved by now, but a cycle proves neither way, so gen leaves it to diagnose.
+      assert.deepEqual(G.diagnose(G.seq(recursiveSyntax)), [])
       const deferred = G.gen(function*() {
         yield* recursiveSyntax
       })
-      assert.deepEqual(
-        G.diagnose(deferred).map(({ _tag, path }) => ({ _tag, path })),
-        [{ _tag: "OmittedValue", path: ["steps", 0] }],
-      )
+      assert.deepEqual(G.diagnose(deferred), [])
+      assert.equal(Result.getOrThrow(G.print(deferred, undefined)), "x")
     }))
 
   it.effect("retains ancestor scope checks for shared recursive grammars in either branch order", () =>
@@ -438,7 +407,7 @@ describe("diagnose", () => {
     Effect.sync(() => {
       const grammar = G.gen(function*() {
         const kind = yield* G.literal("a").pipe(G.as("a"))
-        const value = yield* G.match(kind, [["a", escaped.pipe(G.between("[", "]"))]])
+        const value = yield* G.match(kind, { a: escaped.pipe(G.between("[", "]")) })
         return { kind, value }
       })
       const issues = G.diagnose(grammar)
@@ -446,14 +415,14 @@ describe("diagnose", () => {
       assert.deepEqual(issues[0]!.path, ["steps", 1, "cases", 0, "grammar", "inner", "count"])
     }))
 
-  it.effect("reports paired dispatch case paths", () =>
+  it.effect("reports tagged branch paths as choice options", () =>
     Effect.sync(() => {
-      const grammar = G.dispatch("kind", [
-        ["a", G.struct({ kind: G.literal("a").pipe(G.as("a" as const)), items: G.literal("").pipe(G.many()) })],
-      ])
+      const grammar = G.choice([
+        G.struct({ kind: G.literal("a").pipe(G.as("a" as const)), items: G.literal("").pipe(G.many()) }),
+      ], { by: "kind" })
       const issues = G.diagnose(grammar)
       assert.equal(issues.length, 1)
-      assert.deepEqual(issues[0]!.path, ["cases", 0, "grammar", "steps", 1, "inner"])
+      assert.deepEqual(issues[0]!.path, ["options", 0, "steps", 1, "inner"])
     }))
 })
 
@@ -466,8 +435,6 @@ describe("direct operations", () => {
         return G.literal("y")
       }, "later")
       const product = G.tuple(word, unrelated)
-      assert.equal(G.describe(product), "gen")
-      assert.equal(G.describe(unrelated), "later")
       assert.throws(
         () =>
           G.gen(function*() {
@@ -486,6 +453,7 @@ describe("direct operations", () => {
 
       const transform = G.choice([G.literal("x"), unrelated]).pipe(
         G.transform<void, void>({
+          to: Schema.Void,
           decode: () => {
             throw new Error("decode failed")
           },
@@ -495,7 +463,7 @@ describe("direct operations", () => {
         }),
       )
       const parsed = G.parse(transform, "x")
-      const printed = G.printUnchecked(transform, undefined)
+      const printed = G.print(transform, undefined, { verify: false })
       assert.equal(Result.isFailure(parsed), true)
       assert.equal(Result.isFailure(printed), true)
       if (Result.isFailure(parsed)) assert.match(parsed.failure.message, /choice: decode failed/)
@@ -503,13 +471,13 @@ describe("direct operations", () => {
       assert.equal(calls, 0)
     }))
 
-  it.effect("parse, print, and printUnchecked a sound grammar", () =>
+  it.effect("parse, print, and unverified print a sound grammar", () =>
     Effect.sync(() => {
       const g = G.struct({ host: word, port: G.integer.pipe(G.prefix(":")) })
       assert.deepEqual(G.diagnose(g), [])
       assert.deepEqual(Result.getOrThrow(G.parse(g, "h:80")), { host: "h", port: 80 })
       assert.equal(Result.getOrThrow(G.print(g, { host: "h", port: 80 })), "h:80")
-      assert.equal(Result.getOrThrow(G.printUnchecked(g, { host: "h", port: 80 })), "h:80")
+      assert.equal(Result.getOrThrow(G.print(g, { host: "h", port: 80 }, { verify: false })), "h:80")
     }))
 
   it.effect("reports the issues of an invalid grammar", () =>

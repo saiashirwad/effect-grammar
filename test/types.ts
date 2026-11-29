@@ -1,11 +1,8 @@
+import { Schema } from "effect"
+
 import * as G from "../src/index.ts"
 
 const kindOf = G.literals("a", "b")
-
-// @ts-expect-error taggedChoice cannot use "value" as its tag
-G.taggedChoice("value", [["number", G.integer]] as const)
-const dynamicTag: string = "kind"
-G.taggedChoice(dynamicTag, [["number", G.integer]] as const)
 
 G.gen(function*() {
   const kind = yield* kindOf
@@ -17,14 +14,14 @@ G.gen(function*() {
 G.gen(function*() {
   const kind = yield* kindOf
   // @ts-expect-error missing case "b"
-  const value = yield* G.match(kind, [["a", G.integer]] as const)
+  const value = yield* G.match(kind, { a: G.integer })
   return { kind, value }
 })
 
 G.gen(function*() {
   const n = yield* G.optional(G.integer)
   // @ts-expect-error number | undefined is not a key
-  const value = yield* G.match(n, [[1, G.integer]] as const)
+  const value = yield* G.match(n, { 1: G.integer })
   return { n, value }
 })
 
@@ -77,10 +74,7 @@ const matched = G.gen(function*() {
   const kind = yield* kindOf
   const value = yield* G.match(
     kind,
-    [
-      ["a", G.integer],
-      ["b", G.regex(/x/, "x")],
-    ] as const,
+    { a: G.integer, b: G.regex(/x/, "x") },
   )
   return { kind, value }
 })
@@ -95,22 +89,19 @@ const header = G.gen(function*() {
 G.gen(function*() {
   const h = yield* header
   const body = yield* G.match(
-    G.get(h, "kind"),
-    [
-      ["a", G.take(G.get(h, "size"))],
-      ["b", G.integer.pipe(G.repeat(G.get(h, "size")))],
-    ] as const,
+    h.kind,
+    { a: G.take(h.size), b: G.integer.pipe(G.repeat(h.size)) },
   )
-  // @ts-expect-error refs are opaque, even for known properties
-  void h.kind
+  const kindRef: G.Ref<"a" | "b"> = h.kind
+  const sizeRef: G.Ref<number> = h.size
+  void kindRef
+  void sizeRef
   // @ts-expect-error no such property
   void h.nope
-  // @ts-expect-error get checks the actual value's keys
-  G.get(h, "nope")
+  // @ts-expect-error a number ref has no fields
+  void h.size.nope
   // oxlint-disable-next-line typescript/no-misused-spread -- Verify that spreading loses the opaque ref type.
   const spread = { ...h }
-  // @ts-expect-error spreading a ref does not expose its value's fields
-  void spread.size
   // @ts-expect-error spreading a ref does not preserve its opaque identity
   const copied: G.Ref<G.Type<typeof header>> = spread
   void copied
@@ -127,30 +118,18 @@ G.seq(G.literal("a"), G.integer)
 // @ts-expect-error integer is not silent
 G.integer.pipe(G.as(1))
 
-const s2: G.Grammar<void> = G.seq(G.literal("a"), G.optional(G.symbol("b").pipe(G.between("<", ">"))))
+const s2: G.Grammar<void> = G.seq("a", G.optional(G.literal("b").pipe(G.between("<", ">"))))
 
 const voidChoice: G.Grammar<void> = G.choice([G.literal("a"), G.literal("b")])
 
 // @ts-expect-error a choice needs at least one branch
 G.choice([])
-// @ts-expect-error unknown printing policy
-G.choice([G.integer], { print: "checked" })
+// @ts-expect-error unknown backtrack policy
+G.choice([G.integer], { backtrack: "checked" })
 const choiceBranches = [G.integer, G.literal("x").pipe(G.as("x"))] as const
-const choicePolicy: G.ChoiceOptions = { print: "roundTrip" }
+const choicePolicy: G.ChoiceOptions = { backtrack: "roundTrip" }
 const policyChoice: G.Grammar<number | "x"> = G.choice(choiceBranches, choicePolicy)
 void policyChoice
-
-const tagged = G.taggedChoice(
-  "kind",
-  [
-    ["number", G.integer],
-    [true, G.literal("x").pipe(G.as("x"))],
-  ] as const,
-)
-const taggedValue: G.Type<typeof tagged> = { kind: true, value: "x" }
-// @ts-expect-error the payload must match the selected tag
-const wrongPayload: G.Type<typeof tagged> = { kind: "number", value: "x" }
-void [taggedValue, wrongPayload]
 
 const wordGrammar = G.regex(/[a-z]+/, "word")
 // @ts-expect-error Grammar is invariant because printing consumes its value
@@ -162,16 +141,8 @@ void wordGrammar.node
 const reservedHeader = G.literal("h").pipe(G.as({ then: "a" as const }))
 G.gen(function*() {
   const value = yield* reservedHeader
-  const body = yield* G.match(G.get(value, "then"), [["a", G.integer]] as const)
+  const body = yield* G.match(value.then, { a: G.integer })
   return { value, body }
-})
-
-const mixedKind = G.choice([G.literal("n").pipe(G.as(1)), G.literal("s").pipe(G.as("1"))])
-G.gen(function*() {
-  const kind = yield* mixedKind
-  // @ts-expect-error match must cover every selector literal
-  const value = yield* G.match(kind, [[1, G.integer]] as const)
-  return { kind, value }
 })
 
 void [
@@ -191,37 +162,18 @@ void [
   widenedGrammar,
 ]
 
-const plainTagged = G.regex(/a/, "a").pipe(
-  G.transform({ decode: (v) => ({ kind: "plain" as const, v }), encode: (x) => x.v }),
-)
-const untagged = G.regex(/b/, "b").pipe(G.transform({ decode: (v) => ({ v }), encode: (x) => x.v }))
-const misTagged = G.regex(/c/, "c").pipe(
-  G.transform({ decode: (v) => ({ kind: "other" as const, v }), encode: (x) => x.v }),
-)
-G.dispatch("kind", [["plain", plainTagged]] as const)
-G.dispatch(
-  "kind",
-  [
-    ["plain", plainTagged],
-    // @ts-expect-error case "b" has no kind field
-    ["b", untagged],
-  ] as const,
-)
-G.dispatch(
-  "kind",
-  [
-    ["plain", plainTagged],
-    // @ts-expect-error case "c" has kind "other", not "c"
-    ["c", misTagged],
-  ] as const,
-)
-const onGrammar = G.dispatch("kind", [["plain", plainTagged]] as const)
-const onValue: G.Type<typeof onGrammar> = {
-  kind: "plain",
-  v: "a",
-}
-// @ts-expect-error the value must carry the case's tag
-const onBad: G.Type<typeof onGrammar> = { kind: "other", v: "a" }
+const plainTagged = G.gen(function*() {
+  const v = yield* G.regex(/a/, "a")
+  return { kind: "plain" as const, v }
+})
+const otherTagged = G.gen(function*() {
+  const v = yield* G.regex(/b/, "b")
+  return { kind: "other" as const, v }
+})
+const onGrammar = G.choice([plainTagged, otherTagged])
+const onValue: G.Type<typeof onGrammar> = { kind: "plain", v: "a" }
+// @ts-expect-error the value must be one of the branch values
+const onBad: G.Type<typeof onGrammar> = { kind: "third", v: "a" }
 void onBad
 void onValue
 
@@ -241,6 +193,8 @@ const merged = G.gen(function*() {
   return { v, id }
 }).pipe(
   G.transform({
+    // SAFETY: a type-level test; the schema is never run.
+    to: Schema.Unknown as Schema.Schema<Variant & { readonly id: number }>,
     decode: ({ v, id }) => ({ ...v, id }),
     encode: ({ id, ...v }) => ({ v, id }),
   }),
@@ -250,3 +204,46 @@ const mergedValue: G.Type<typeof merged> = { kind: "b", n: 42, id: 7 }
 const mergedBad: G.Type<typeof merged> = { kind: "a", n: 42, id: 7 }
 void mergedValue
 void mergedBad
+
+// Dual combinators: data-first infers callbacks from the grammar; data-last matches data-first.
+type Same<X, Y> = (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false
+const positive = G.filter(G.integer, (n) => {
+  const inferred: number = n
+  return inferred > 0
+}, "positive")
+const manyPipe = G.integer.pipe(G.many())
+const manyData = G.many(G.integer)
+const manyOptions = G.many(G.integer, { min: 1 })
+const sepPipe = G.integer.pipe(G.sepBy(","))
+const sepData = G.sepBy(G.integer, ",")
+const asPipe = G.empty.pipe(G.as(1))
+const asData = G.as(G.empty, 1)
+const dualSame: [
+  Same<typeof manyPipe, typeof manyData>,
+  Same<typeof manyData, typeof manyOptions>,
+  Same<typeof sepPipe, typeof sepData>,
+  Same<typeof asPipe, typeof asData>,
+  Same<typeof positive, G.Grammar<number>>,
+] = [true, true, true, true, true]
+void dualSame
+
+const optionalData = G.optional(G.integer)
+const optionalDefault = G.optional(G.integer, { default: 0 })
+const optionalPipe = G.integer.pipe(G.optional())
+const optionalPipeDefault = G.integer.pipe(G.optional({ default: 0 }))
+const optionalSame: [
+  Same<typeof optionalData, G.Grammar<number | undefined>>,
+  Same<typeof optionalPipe, G.Grammar<number | undefined>>,
+  Same<typeof optionalDefault, G.Grammar<number>>,
+  Same<typeof optionalPipeDefault, G.Grammar<number>>,
+] = [true, true, true, true]
+void optionalSame
+// @ts-expect-error the default must match the grammar's type
+G.optional(G.integer, { default: "x" })
+
+const viaCheck = G.integer.pipe(G.via(Schema.isBetween({ minimum: 1, maximum: 65535 })))
+const viaCheckData = G.via(G.integer, Schema.isInt())
+const viaSame: [Same<typeof viaCheck, G.Grammar<number>>, Same<typeof viaCheckData, G.Grammar<number>>] = [true, true]
+void viaSame
+// @ts-expect-error a number check does not apply to a string grammar
+G.via(G.regex(/x/, "x"), Schema.isInt())

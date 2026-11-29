@@ -5,7 +5,6 @@ import { Context, Effect, Schema, SchemaIssue, SchemaTransformation } from "effe
 
 import * as Binary from "../src/binary.ts"
 import * as G from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 class DecodePrefix extends Context.Service<DecodePrefix, string>()("test/DecodePrefix") {}
 class EncodePrefix extends Context.Service<EncodePrefix, string>()("test/EncodePrefix") {}
@@ -22,8 +21,8 @@ describe("Schema integration", () => {
           }),
         ),
       )
-      const text = GrammarSchema.codec(G.integer, target)
-      const binary = Binary.codec(Binary.uint8, target)
+      const text = G.codec(G.integer, target)
+      const binary = G.codec(Binary.uint8, target)
 
       assert.equal(yield* Schema.decodeEffect(text)("42").pipe(Effect.provideService(DecodePrefix, "text:")), "text:42")
       assert.equal(
@@ -45,8 +44,8 @@ describe("Schema integration", () => {
       const target = Schema.Struct({ values: Schema.Array(Schema.Finite) })
       const textGrammar = G.struct({ values: G.integer.pipe(G.repeat(1)) })
       const binaryGrammar = G.struct({ values: Binary.uint8.pipe(G.repeat(1)) })
-      const text = GrammarSchema.codec(textGrammar, target, { identifier: "TextValues" })
-      const binary = Binary.codec(binaryGrammar, target, { identifier: "ByteValues" })
+      const text = G.codec(textGrammar, target, { identifier: "TextValues" })
+      const binary = G.codec(binaryGrammar, target, { identifier: "ByteValues" })
 
       assert.equal(text.ast.annotations?.identifier, "TextValues")
       assert.equal(binary.ast.annotations?.identifier, "ByteValues")
@@ -54,14 +53,20 @@ describe("Schema integration", () => {
       const textError = yield* Effect.flip(Schema.encodeEffect(text)({ values: [1.5] }))
       const binaryError = yield* Effect.flip(Schema.encodeEffect(binary)({ values: [256] }))
       const format = SchemaIssue.makeFormatterStandardSchemaV1()
-      assert.deepEqual(format(textError.issue).issues, [{ path: ["values", 0], message: "expected integer, got 1.5" }])
-      assert.deepEqual(format(binaryError.issue).issues, [{ path: ["values", 0], message: "expected uint8, got 256" }])
+      assert.deepEqual(format(textError.issue).issues, [{
+        path: ["values", 0],
+        message: "expected an integer, got 1.5",
+      }])
+      assert.deepEqual(format(binaryError.issue).issues, [{
+        path: ["values", 0],
+        message: "expected a value between 0 and 255, got 256",
+      }])
     }))
 
   it.effect("uses checked text encoding after the target schema encodes", () =>
     Effect.gen(function*() {
-      const rounded = G.integer.pipe(G.transform({ decode: (value) => value, encode: Math.floor }))
-      const codec = GrammarSchema.codec(rounded, Schema.Finite)
+      const rounded = G.integer.pipe(G.transform({ to: Schema.Finite, decode: (value) => value, encode: Math.floor }))
+      const codec = G.codec(rounded, Schema.Finite)
       const error = yield* Effect.flip(Schema.encodeEffect(codec)(1.5))
       assert.match(SchemaIssue.makeFormatterDefault()(error.issue), /reads back as 1/)
     }))

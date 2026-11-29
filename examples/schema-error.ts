@@ -1,7 +1,6 @@
 import { Console, Effect, Schema, SchemaIssue } from "effect"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 const person = Grammar.gen(function*() {
   const name = yield* Grammar.regex(/[a-z]+/, "name")
@@ -10,7 +9,7 @@ const person = Grammar.gen(function*() {
   return { name, age }
 })
 
-const Person = GrammarSchema.codec(person).check(
+const Person = Grammar.codec(person).check(
   Schema.makeFilter(({ name, age }: Grammar.Type<typeof person>) => {
     const issues: Array<Schema.FilterIssue> = []
     if (name.length < 3) issues.push({ path: ["name"], issue: "Expected a value with a length of at least 3" })

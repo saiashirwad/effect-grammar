@@ -5,18 +5,22 @@ import { Effect, Result, Schema } from "effect"
 import * as FastCheck from "effect/testing/FastCheck"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 import { assertRoundTrip } from "./helpers.ts"
 
 type Nested = number | ReadonlyArray<Nested>
+
+const trivia = Grammar.whitespace()
+const symbol = (value: string) => Grammar.literal(value).pipe(Grammar.suffix(trivia))
 
 const nested: Grammar.Grammar<Nested> = Grammar.suspend(() =>
   Grammar.choice([
     Grammar.integer,
     nested.pipe(
-      Grammar.sepBy(Grammar.symbol(",")),
-      Grammar.between(Grammar.symbol("["), Grammar.symbol("]")),
+      Grammar.sepBy(symbol(",")),
+      Grammar.between(symbol("["), symbol("]")),
       Grammar.transform({
+        // SAFETY: the callbacks pass the value through; the filter below checks it is an array.
+        to: Schema.Unknown as Schema.Schema<Nested>,
         decode: (a): Nested => a,
         // SAFETY: `sepBy` yields an array and `encode` only runs on values that passed the `Array.isArray` filter.
         encode: (a) => a as ReadonlyArray<Nested>,
@@ -37,7 +41,7 @@ const nestedArb: FastCheck.Arbitrary<Nested> = FastCheck.letrec<{ nested: Nested
 const endpoint = Grammar.gen(function*() {
   yield* Grammar.literal("https://")
   const host = yield* Grammar.regex(/[a-z][a-z0-9.-]*/, "host")
-  const port = yield* Grammar.integer.pipe(Grammar.prefix(":"), Grammar.optional)
+  const port = yield* Grammar.integer.pipe(Grammar.prefix(":"), Grammar.optional())
   const path = yield* Grammar.regex(/[a-z0-9]+/, "segment").pipe(Grammar.prefix("/"), Grammar.many())
   return { host, port, path }
 })
@@ -97,7 +101,7 @@ describe("round-trip law: parse(print(a)) == a", () => {
 describe("derived codec law: decode(encode(a)) == a", () => {
   it.effect("gen grammar with optional and repeated bindings", () =>
     Effect.sync(() => {
-      const codec = GrammarSchema.codec(endpoint)
+      const codec = Grammar.codec(endpoint)
       FastCheck.assert(
         FastCheck.property(endpointArb, (value) => {
           const text = Result.getOrThrow(Schema.encodeResult(codec)(value))
@@ -108,7 +112,7 @@ describe("derived codec law: decode(encode(a)) == a", () => {
 
   it.effect("a length dependency agrees with checked printing", () =>
     Effect.sync(() => {
-      const codec = GrammarSchema.codec(netstring)
+      const codec = Grammar.codec(netstring)
       FastCheck.assert(
         FastCheck.property(FastCheck.nat(8), FastCheck.string({ maxLength: 8 }), (length, payload) => {
           const consistent = length === payload.length

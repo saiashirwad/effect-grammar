@@ -11,12 +11,12 @@ export class ParseError extends Schema.TaggedError<ParseError>()("ParseError", {
   line: Schema.UndefinedOr(Schema.Finite),
   column: Schema.UndefinedOr(Schema.Finite),
   expected: Schema.Array(Schema.String),
-  found: Schema.UndefinedOr(Schema.String),
+  found: Schema.UndefinedOr(Schema.Union([Schema.String, Schema.Finite])),
 }) {
   override get message(): string {
     const expected = describeExpected(this.expected)
     if (this.line === undefined) {
-      const found = this.found === undefined ? "end of input" : `0x${hex(Uint8Array.of(this.found.charCodeAt(0)))}`
+      const found = this.found === undefined ? "end of input" : `0x${hex(Uint8Array.of(Number(this.found)))}`
       return `byte ${this.pos}: expected ${expected}, found ${found}`
     }
     const found = this.found === undefined ? "end of input" : JSON.stringify(this.found)

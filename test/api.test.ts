@@ -11,7 +11,7 @@ const word = Grammar.regex(/[a-z]+/, "word")
 describe("product and conditional APIs", () => {
   it.effect("defaults an omitted value and omits the default when printing", () =>
     Effect.sync(() => {
-      const port = Grammar.optional(Grammar.integer.pipe(Grammar.prefix(":"))).pipe(Grammar.defaulted(443))
+      const port = Grammar.optional(Grammar.integer.pipe(Grammar.prefix(":")), { default: 443 })
 
       assert.equal(parseOk(port, ""), 443)
       assert.equal(parseOk(port, ":80"), 80)
@@ -22,7 +22,7 @@ describe("product and conditional APIs", () => {
   it.effect("does not replace an explicitly parsed null with the default", () =>
     Effect.sync(() => {
       const nullable = Grammar.choice([Grammar.literal("null").pipe(Grammar.as(null)), Grammar.integer])
-      const grammar = Grammar.optional(nullable).pipe(Grammar.defaulted<number | null>(0))
+      const grammar = Grammar.optional(nullable, { default: 0 })
 
       assert.equal(parseOk(grammar, "null"), null)
       assert.equal(printOk(grammar, null), "null")
@@ -38,7 +38,7 @@ describe("product and conditional APIs", () => {
         Grammar.between("[", "]"),
         Grammar.prefix("#"),
         Grammar.suffix(";"),
-        Grammar.optional,
+        Grammar.optional(),
       )
 
       assert.equal(parseOk(grammar, "#[2];"), 2)
@@ -63,13 +63,16 @@ describe("product and conditional APIs", () => {
 
   it.effect("represents branch choice with a semantic tag", () =>
     Effect.sync(() => {
-      const grammar = Grammar.taggedChoice(
-        "kind",
-        [
-          ["number", Grammar.integer],
-          ["word", word],
-        ] as const,
-      )
+      const grammar = Grammar.choice([
+        Grammar.gen(function*() {
+          const value = yield* Grammar.integer
+          return { kind: "number" as const, value }
+        }),
+        Grammar.gen(function*() {
+          const value = yield* word
+          return { kind: "word" as const, value }
+        }),
+      ])
 
       assert.deepEqual(parseOk(grammar, "12"), { kind: "number", value: 12 })
       assert.deepEqual(parseOk(grammar, "name"), { kind: "word", value: "name" })
@@ -81,17 +84,13 @@ describe("product and conditional APIs", () => {
 describe("trivia APIs", () => {
   it.effect("separates exact and canonical spaces", () =>
     Effect.sync(() => {
-      const exact = Grammar.integer.pipe(Grammar.between(Grammar.space, Grammar.space))
-      const canonical = Grammar.integer.pipe(Grammar.between(Grammar.spaces, Grammar.spaces))
+      const exact = Grammar.integer.pipe(Grammar.between(" ", " "))
+      const spaces = Grammar.whitespace(/\s+/, " ")
+      const canonical = Grammar.integer.pipe(Grammar.between(spaces, spaces))
 
       assert.equal(parseOk(exact, " 1 "), 1)
       assert.equal(printOk(exact, 2), " 2 ")
       assert.equal(parseOk(canonical, "\t 3\n"), 3)
       assert.equal(printOk(canonical, 4), " 4 ")
-    }))
-
-  it.effect("describes grammars shallowly", () =>
-    Effect.sync(() => {
-      assert.equal(Grammar.describe(word), "word")
     }))
 })

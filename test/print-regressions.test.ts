@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 
 import * as G from "../src/index.ts"
-import { printFail, printOk } from "./helpers.ts"
+import { anything, printFail, printOk } from "./helpers.ts"
 
 describe("printer sequencing and exception boundaries", () => {
   it.effect("stops wrappers and generators at the first failure and retains the failing value", () =>
@@ -13,6 +13,7 @@ describe("printer sequencing and exception boundaries", () => {
       const tracked = (name: string) =>
         G.regex(/ok/, "ok").pipe(
           G.transform({
+            to: Schema.String,
             decode: (value) => value,
             encode: (value: string) => {
               calls.push(name)
@@ -69,6 +70,7 @@ describe("printer sequencing and exception boundaries", () => {
       const calls: Array<string> = []
       const item = G.regex(/ok/, "ok").pipe(
         G.transform({
+          to: Schema.String,
           decode: (value) => value,
           encode: (value: string) => {
             calls.push(value)
@@ -116,7 +118,7 @@ describe("printer sequencing and exception boundaries", () => {
           },
         )
         // Inspect printer reads only; the adjacent integers are intentionally ambiguous on parse.
-        assert.equal(Result.getOrThrow(G.printUnchecked(grammar, value)), "12")
+        assert.equal(Result.getOrThrow(G.print(grammar, value, { verify: false })), "12")
         assert.deepEqual(calls, ["keys", "descriptor:first", "descriptor:second", "get:first", "get:second"])
       }
     }))
@@ -250,8 +252,12 @@ describe("printer sequencing and exception boundaries", () => {
           throw thrown
         },
       }
-      const grammar = G.dispatch("kind", [["x", G.literal("x").pipe(G.as({ kind: "x" as const }))]] as const)
-      const transformed = grammar.pipe(G.transform({ decode: (value) => value, encode: (value) => value }))
+      const grammar = G.choice([G.struct({ kind: G.literal("x").pipe(G.as("x" as const)) })], { by: "kind" })
+      const transformed = grammar.pipe(G.transform({
+        to: anything<{ readonly kind: "x" }>(),
+        decode: (value) => value,
+        encode: (value) => value,
+      }))
       const issue: G.PrintIssue = {
         _tag: "AtPath",
         path: "kind",
@@ -267,7 +273,7 @@ describe("printer sequencing and exception boundaries", () => {
         ]
       ) {
         assert.deepEqual(printFail(wrapped, value).issue, issue)
-        const unchecked = G.printUnchecked(wrapped, value)
+        const unchecked = G.print(wrapped, value, { verify: false })
         assert.ok(Result.isFailure(unchecked))
         assert.deepEqual(unchecked.failure.issue, issue)
       }
@@ -282,6 +288,7 @@ describe("printer sequencing and exception boundaries", () => {
       let calls = 0
       const later = G.regex(/ok/, "ok").pipe(
         G.transform({
+          to: Schema.String,
           decode: (value) => {
             calls++
             return value

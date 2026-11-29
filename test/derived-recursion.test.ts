@@ -6,7 +6,6 @@ import * as FastCheck from "effect/testing/FastCheck"
 
 import * as Binary from "../src/binary.ts"
 import * as G from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 const format = SchemaIssue.makeFormatterStandardSchemaV1()
 const failure = <A>(effect: Effect.Effect<A, Schema.SchemaError>) =>
@@ -36,7 +35,7 @@ describe("derived schema recursion", () => {
               ])
             )
           )
-          const accepts = grammars.map((grammar) => Schema.is(Schema.toType(GrammarSchema.codec(grammar))))
+          const accepts = grammars.map((grammar) => Schema.is(Schema.toType(G.codec(grammar))))
           for (const value of [-1, 0, 1, 2, 3, 4]) {
             let membership = definitions.map(() => false)
             for (let step = 0; step < definitions.length; step++) {
@@ -55,7 +54,7 @@ describe("derived schema recursion", () => {
   it.effect("normalizes recursive parentheses in either branch order", () =>
     Effect.gen(function*() {
       for (const recursiveFirst of [true, false]) {
-        const codec = GrammarSchema.codec(parenthesized(recursiveFirst))
+        const codec = G.codec(parenthesized(recursiveFirst))
         assert.equal(yield* Schema.decodeEffect(codec)("((1))"), 1)
         assert.equal(yield* Schema.encodeEffect(codec)(1), "1")
         for (const invalid of ["bad", 1.5, {}, null]) {
@@ -71,8 +70,8 @@ describe("derived schema recursion", () => {
         number.pipe(G.between("(", ")"), G.filter((n: number) => n > 0, "positive"))
       )
       const number: G.Grammar<number> = G.suspend(() => G.choice([positive, G.integer]))
-      const restricted = GrammarSchema.codec(positive)
-      const unrestricted = GrammarSchema.codec(number)
+      const restricted = G.codec(positive)
+      const unrestricted = G.codec(number)
       assert.equal(yield* Schema.decodeEffect(restricted)("(1)"), 1)
       assert.equal(yield* Schema.encodeEffect(restricted)(1), "(1)")
       assert.equal(yield* Schema.decodeEffect(unrestricted)("-1"), -1)
@@ -81,7 +80,7 @@ describe("derived schema recursion", () => {
       for (const codec of [restricted, unrestricted]) {
         assert.ok(Result.isFailure(Schema.encodeUnknownResult(codec)("bad")))
       }
-      const nested = GrammarSchema.codec(G.struct({ value: positive }))
+      const nested = G.codec(G.struct({ value: positive }))
       assert.deepEqual(yield* failure(Schema.encodeEffect(nested)({ value: -1 })), [{
         path: ["value"],
         message: "Expected positive",
@@ -101,7 +100,7 @@ describe("derived schema recursion", () => {
           G.integer,
         ])
       )
-      const codec = GrammarSchema.codec(direct)
+      const codec = G.codec(direct)
       assert.equal(yield* Schema.decodeEffect(codec)("((2))"), 2)
       assert.equal(yield* Schema.encodeEffect(codec)(2), "2")
       assert.equal(Schema.is(Schema.toType(codec))(false), false)
@@ -115,7 +114,7 @@ describe("derived schema recursion", () => {
           G.integer,
         ])
       )
-      const trees = GrammarSchema.codec(tree)
+      const trees = G.codec(tree)
       const value = { child: [1, { child: 2 }] }
       assert.deepEqual(yield* Schema.decodeEffect(trees)("({[1,{2}]})"), value)
       assert.equal(yield* Schema.encodeEffect(trees)(value), "{[1,{2}]}")
@@ -129,7 +128,7 @@ describe("derived schema recursion", () => {
           G.integer,
         ])
       )
-      const tuples = GrammarSchema.codec(tuple)
+      const tuples = G.codec(tuple)
       assert.deepEqual(yield* Schema.decodeEffect(tuples)("[[3]]"), [[3]])
       assert.equal(yield* Schema.encodeEffect(tuples)([[3]]), "[[3]]")
       assert.equal(Schema.is(Schema.toType(tuples))([1, 2]), false)
@@ -144,7 +143,7 @@ describe("derived schema recursion", () => {
           G.integer,
         ])
       )
-      const counts = GrammarSchema.codec(counted)
+      const counts = G.codec(counted)
       assert.deepEqual(yield* Schema.decodeEffect(counts)("[2:1[1:2]]"), [1, [2]])
       assert.equal(yield* Schema.encodeEffect(counts)([1, [2]]), "[2:1[1:2]]")
       assert.equal(Schema.is(Schema.toType(counts))([1, ["bad"]]), false)
@@ -153,15 +152,18 @@ describe("derived schema recursion", () => {
         | { readonly kind: "int"; readonly value: number }
         | { readonly kind: "list"; readonly value: ReadonlyArray<Tagged> }
       const tagged: G.Grammar<Tagged> = G.suspend(() =>
-        G.taggedChoice(
-          "kind",
-          [
-            ["int", G.integer],
-            ["list", tagged.pipe(G.sepBy(","), G.between("[", "]"))],
-          ] as const,
-        )
+        G.choice([
+          G.gen(function*() {
+            const value = yield* G.integer
+            return { kind: "int" as const, value }
+          }),
+          G.gen(function*() {
+            const value = yield* tagged.pipe(G.sepBy(","), G.between("[", "]"))
+            return { kind: "list" as const, value }
+          }),
+        ])
       )
-      const tags = GrammarSchema.codec(tagged)
+      const tags = G.codec(tagged)
       const value: Tagged = { kind: "list", value: [{ kind: "int", value: 2 }] }
       assert.deepEqual(yield* Schema.decodeEffect(tags)("[2]"), value)
       assert.equal(yield* Schema.encodeEffect(tags)(value), "[2]")
@@ -170,9 +172,9 @@ describe("derived schema recursion", () => {
 
   it.effect("uses normalized match branches and preserves bound checks", () =>
     Effect.gen(function*() {
-      const codec = GrammarSchema.codec(G.gen(function*() {
+      const codec = G.codec(G.gen(function*() {
         const kind = yield* G.literals("n", "s").pipe(G.suffix(":"))
-        const body = yield* G.match(kind, [["n", parenthesized()], ["s", G.regex(/[a-z]+/)]] as const)
+        const body = yield* G.match(kind, { n: parenthesized(), s: G.regex(/[a-z]+/) })
         yield* G.literal("/")
         const size = yield* G.integer.pipe(G.suffix(":"))
         const payload = yield* G.take(size)
@@ -218,12 +220,12 @@ describe("derived schema recursion", () => {
           even,
         ])
       )
-      const codec = GrammarSchema.codec(G.struct({ value: recursive }))
+      const codec = G.codec(G.struct({ value: recursive }))
       assert.deepEqual(calls, { decode: 0, encode: 0, predicate: 0 })
       assert.deepEqual(yield* Schema.decodeEffect(codec)("((2))"), { value: 2 })
       assert.ok(Result.isFailure(Schema.encodeUnknownResult(codec)({ value: 3 })))
       assert.ok(Result.isFailure(Schema.decodeResult(codec)("(3)")))
-      const labelled = GrammarSchema.codec(G.struct({ value: G.suspend(() => G.regex(/\d+/).pipe(G.label("count"))) }))
+      const labelled = G.codec(G.struct({ value: G.suspend(() => G.regex(/\d+/).pipe(G.label("count"))) }))
       assert.deepEqual(yield* failure(Schema.encodeEffect(labelled)({ value: "bad" })), [{
         path: ["value"],
         message: "Expected count",
@@ -233,7 +235,7 @@ describe("derived schema recursion", () => {
   it.effect("rejects empty cycles but keeps cycles with empty structural exits", () =>
     Effect.gen(function*() {
       const empty: G.Grammar<number> = G.suspend(() => empty.pipe(G.between("(", ")"), G.label("empty")))
-      const codec = GrammarSchema.codec(empty)
+      const codec = G.codec(empty)
       for (const value of [1, "bad", {}, []]) {
         assert.equal(Schema.is(Schema.toType(codec))(value), false)
         assert.ok(Result.isFailure(Schema.encodeUnknownResult(codec)(value)))
@@ -245,7 +247,7 @@ describe("derived schema recursion", () => {
           arrays.pipe(G.sepBy(","), G.between("[", "]")),
         ])
       )
-      const lists = GrammarSchema.codec(arrays)
+      const lists = G.codec(arrays)
       assert.deepEqual(yield* Schema.decodeEffect(lists)("([[]])"), [[]])
       assert.equal(yield* Schema.encodeEffect(lists)([[]]), "[[]]")
       assert.equal(Schema.is(Schema.toType(lists))([1]), false)
@@ -253,14 +255,16 @@ describe("derived schema recursion", () => {
 
   it.effect("defaults suspended optional values in text and binary codecs", () =>
     Effect.gen(function*() {
-      const grammar = G.suspend(() => G.optional(parenthesized())).pipe(G.label("optional number"), G.defaulted(7))
-      const codec = GrammarSchema.codec(grammar)
+      const grammar = G.optional(G.suspend(() => G.optional(parenthesized())).pipe(G.label("optional number")), {
+        default: 7,
+      })
+      const codec = G.codec(grammar)
       assert.equal(yield* Schema.decodeEffect(codec)(""), 7)
       assert.equal(yield* Schema.decodeEffect(codec)("((2))"), 2)
       assert.equal(yield* Schema.encodeEffect(codec)(7), "")
       assert.equal(yield* Schema.encodeEffect(codec)(2), "2")
       assert.ok(Result.isFailure(Schema.encodeUnknownResult(codec)(undefined)))
-      const binary = Binary.codec(G.suspend(() => G.optional(Binary.uint8)).pipe(G.defaulted(7)))
+      const binary = G.codec(G.optional(G.suspend(() => G.optional(Binary.uint8)), { default: 7 }))
       assert.equal(yield* Schema.decodeEffect(binary)(new Uint8Array()), 7)
       assert.deepEqual(yield* Schema.encodeEffect(binary)(7), new Uint8Array())
     }))
@@ -268,16 +272,16 @@ describe("derived schema recursion", () => {
   it.effect("derives non-finite constants, defaults, and generator constants", () =>
     Effect.gen(function*() {
       for (const value of [Infinity, -Infinity, NaN]) {
-        for (const grammar of [G.empty.pipe(G.as(value)), G.optional(G.integer).pipe(G.defaulted(value))]) {
-          const codec = GrammarSchema.codec(grammar)
+        for (const grammar of [G.empty.pipe(G.as(value)), G.optional(G.integer, { default: value })]) {
+          const codec = G.codec(grammar)
           assert.ok(Object.is(yield* Schema.decodeEffect(codec)(""), value))
           assert.equal(yield* Schema.encodeEffect(codec)(value), "")
         }
-        const constant = GrammarSchema.codec(G.empty.pipe(G.as(value)))
+        const constant = G.codec(G.empty.pipe(G.as(value)))
         for (const other of [0, Infinity, -Infinity, NaN].filter((other) => !Object.is(other, value))) {
           assert.ok(Result.isFailure(Schema.encodeUnknownResult(constant)(other)))
         }
-        const record = GrammarSchema.codec(G.gen(function*() {
+        const record = G.codec(G.gen(function*() {
           yield* G.literal("!")
           return { value }
         }))

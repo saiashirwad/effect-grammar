@@ -6,20 +6,20 @@ import { Effect, Result, Schema, SchemaIssue } from "effect"
 import * as Binary from "../src/binary.ts"
 import * as G from "../src/index.ts"
 
-const parseOk = <A>(grammar: Binary.Grammar<A>, ...input: ReadonlyArray<number>): A =>
-  Result.getOrThrow(Binary.parse(grammar, Uint8Array.from(input)))
+const parseOk = <A>(grammar: G.Grammar<A, "bytes">, ...input: ReadonlyArray<number>): A =>
+  Result.getOrThrow(G.parse(grammar, Uint8Array.from(input)))
 
-const parseFail = <A>(grammar: Binary.Grammar<A>, ...input: ReadonlyArray<number>): G.ParseError => {
-  const result = Binary.parse(grammar, Uint8Array.from(input))
+const parseFail = <A>(grammar: G.Grammar<A, "bytes">, ...input: ReadonlyArray<number>): G.ParseError => {
+  const result = G.parse(grammar, Uint8Array.from(input))
   if (Result.isSuccess(result)) assert.fail("expected parse failure")
   return result.failure
 }
 
-const printOk = <A>(grammar: Binary.Grammar<A>, value: A): ReadonlyArray<number> =>
-  Array.from(Result.getOrThrow(Binary.print(grammar, value)))
+const printOk = <A>(grammar: G.Grammar<A, "bytes">, value: A): ReadonlyArray<number> =>
+  Array.from(Result.getOrThrow(G.print(grammar, value)))
 
-const printFail = <A>(grammar: Binary.Grammar<A>, value: A): G.PrintError => {
-  const result = Binary.print(grammar, value)
+const printFail = <A>(grammar: G.Grammar<A, "bytes">, value: A): G.PrintError => {
+  const result = G.print(grammar, value)
   if (Result.isSuccess(result)) assert.fail("expected print failure")
   return result.failure
 }
@@ -32,8 +32,8 @@ describe("unsigned integers", () => {
       assert.equal(parseOk(Binary.uint16le, 0x34, 0x12), 0x1234)
       assert.deepEqual(printOk(Binary.uint32, 0xffeeddcc), [0xff, 0xee, 0xdd, 0xcc])
       assert.deepEqual(printOk(Binary.uint32le, 0xffeeddcc), [0xcc, 0xdd, 0xee, 0xff])
-      assert.match(printFail(Binary.uint8, 256).message, /expected uint8/)
-      assert.match(printFail(Binary.uint16, 1.5).message, /expected uint16/)
+      assert.match(printFail(Binary.uint8, 256).message, /expected a value between 0 and 255/)
+      assert.match(printFail(Binary.uint16, 1.5).message, /expected an integer/)
     }))
 })
 
@@ -43,19 +43,22 @@ describe("signed and 64-bit integers", () => {
       assert.equal(parseOk(Binary.int8, 0x80), -128)
       assert.equal(parseOk(Binary.int16le, 0xfe, 0xff), -2)
       assert.deepEqual(printOk(Binary.int32, -2), [0xff, 0xff, 0xff, 0xfe])
-      assert.match(printFail(Binary.int8, 128).message, /expected int8/)
+      assert.match(printFail(Binary.int8, 128).message, /expected a value between -128 and 127/)
       assert.deepEqual(printOk(Binary.uint64le, 2n ** 64n - 2n), [0xfe, ...Array(7).fill(0xff)])
       assert.deepEqual(printOk(Binary.int64, -(2n ** 63n)), [0x80, 0, 0, 0, 0, 0, 0, 0])
       assert.equal(parseOk(Binary.int64, ...Array(8).fill(0xff)), -1n)
-      assert.match(printFail(Binary.uint64, -1n).message, /expected uint64/)
-      assert.match(printFail(Binary.int64, 2n ** 63n).message, /expected int64/)
+      assert.match(printFail(Binary.uint64, -1n).message, /expected a value between 0n and 18446744073709551615n/)
+      assert.match(
+        printFail(Binary.int64, 2n ** 63n).message,
+        /expected a value between -9223372036854775808n and 9223372036854775807n/,
+      )
     }))
 })
 
 describe("floats", () => {
   it.effect("keeps alternating widths and byte orders independent", () =>
     Effect.sync(() => {
-      const cases: ReadonlyArray<readonly [Binary.Grammar<number>, number, ReadonlyArray<number>]> = [
+      const cases: ReadonlyArray<readonly [G.Grammar<number, "bytes">, number, ReadonlyArray<number>]> = [
         [Binary.float32, -1.5, [0xbf, 0xc0, 0, 0]],
         [Binary.float64le, 0.1, [0x9a, 0x99, 0x99, 0x99, 0x99, 0x99, 0xb9, 0x3f]],
         [Binary.float32le, -0, [0, 0, 0, 0x80]],
@@ -96,7 +99,7 @@ describe("varints", () => {
       assert.deepEqual(parseFail(Binary.varuint, ...Array(9).fill(0xff), 0x01).expected, [
         "a varuint within the safe integer range",
       ])
-      assert.match(printFail(Binary.varuint, -1).message, /non-negative safe integer/)
+      assert.match(printFail(Binary.varuint, -1).message, /expected a value greater than or equal to 0/)
     }))
 
   it.effect("zigzags signed values across the whole range it accepts", () =>
@@ -106,22 +109,14 @@ describe("varints", () => {
       for (const value of [-(2 ** 52), 2 ** 52 - 1]) {
         assert.equal(parseOk(Binary.varint, ...printOk(Binary.varint, value)), value)
       }
-      assert.match(printFail(Binary.varint, 2 ** 52).message, /-\(2 \*\* 52\) to 2 \*\* 52 - 1/)
+      assert.match(
+        printFail(Binary.varint, 2 ** 52).message,
+        /expected a value between -4503599627370496 and 4503599627370495/,
+      )
       assert.deepEqual(parseFail(Binary.varint, 0x80).expected, ["varint"])
       assert.deepEqual(parseFail(Binary.varint, ...Array(7).fill(0xff), 0x7f).expected, [
         "a varint from -(2 ** 52) to 2 ** 52 - 1",
       ])
-    }))
-})
-
-describe("uintSchema", () => {
-  it.effect("accepts exactly the values that fit and rejects widths a number cannot hold", () =>
-    Effect.sync(() => {
-      assert.ok(Schema.is(Binary.uintSchema(1))(1))
-      assert.ok(!Schema.is(Binary.uintSchema(1))(2))
-      assert.ok(Schema.is(Binary.uintSchema(53))(Number.MAX_SAFE_INTEGER))
-      assert.ok(!Schema.is(Binary.uintSchema(53))(2 ** 53))
-      for (const size of [0, 1.5, 54]) assert.throws(() => Binary.uintSchema(size), /1 to 53 bits/)
     }))
 })
 
@@ -142,12 +137,12 @@ describe("bits", () => {
     Effect.sync(() => {
       const byte = Binary.bits({ a: 8 })
       const extra = { a: 1, extra: true }
-      const extraResult = Binary.printUnchecked(byte, extra)
+      const extraResult = G.print(byte, extra, { verify: false })
       assert.ok(Result.isFailure(extraResult))
-      assert.match(extraResult.failure.message, /expected no field named extra/)
-      const overflow = Binary.printUnchecked(byte, { a: 256 })
+      assert.match(extraResult.failure.message, /expected no excess property/)
+      const overflow = G.print(byte, { a: 256 }, { verify: false })
       assert.ok(Result.isFailure(overflow))
-      assert.match(overflow.failure.message, /expected an integer from 0 to 255 for a/)
+      assert.match(overflow.failure.message, /expected a value between 0 and 255/)
     }))
 
   it.effect("reports truncated input at the end of input", () =>
@@ -171,10 +166,10 @@ describe("bytes / lengthPrefixed / literal", () => {
     Effect.sync(() => {
       const input = Uint8Array.from({ length: 256 }, (_, byte) => byte)
       const grammar = Binary.bytes(input.length)
-      const parsed = Result.getOrThrow(Binary.parse(grammar, input))
+      const parsed = Result.getOrThrow(G.parse(grammar, input))
       assert.deepEqual(parsed, input)
-      assert.deepEqual(Result.getOrThrow(Binary.print(grammar, parsed)), input)
-      assert.deepEqual(Result.getOrThrow(Binary.printUnchecked(grammar, input)), input)
+      assert.deepEqual(Result.getOrThrow(G.print(grammar, parsed)), input)
+      assert.deepEqual(Result.getOrThrow(G.print(grammar, input, { verify: false })), input)
     }))
 
   it.effect("reads a bound run of bytes after a magic number", () =>
@@ -188,13 +183,14 @@ describe("bytes / lengthPrefixed / literal", () => {
       assert.deepEqual(parseOk(frame, 0x89, 0x50, 2, 7, 8), { size: 2, body: Uint8Array.of(7, 8) })
       assert.deepEqual(printOk(frame, { size: 2, body: Uint8Array.of(7, 8) }), [0x89, 0x50, 2, 7, 8])
       assert.equal(parseFail(frame, 0x89, 0x51).message, "byte 1: expected 0x89 0x50, found 0x51")
+      assert.equal(parseFail(frame, 0x89, 0x51).found, 0x51)
       assert.match(printFail(frame, { size: 3, body: Uint8Array.of(7, 8) }).message, /\.body: expected 3 bytes/)
     }))
 
   it.effect("derives a byte length prefix and converts text", () =>
     Effect.sync(() => {
-      const ascii = Binary.lengthPrefixed(Binary.uint8).pipe(Binary.ascii)
-      const utf8 = Binary.lengthPrefixed(Binary.uint8).pipe(Binary.utf8)
+      const ascii = G.lengthPrefixed(Binary.uint8).pipe(Binary.ascii)
+      const utf8 = G.lengthPrefixed(Binary.uint8).pipe(Binary.utf8)
       assert.equal(parseOk(ascii, 3, 0x63, 0x6f, 0x6d), "com")
       assert.deepEqual(parseFail(ascii, 1, 0x80).expected, ["ascii"])
       assert.match(printFail(ascii, "é").message, /expected ascii/)
@@ -238,7 +234,7 @@ describe("bytes / lengthPrefixed / literal", () => {
 
   it.effect("does not let ascii claim a number in a choice", () =>
     Effect.sync(() => {
-      const either = G.choice([Binary.lengthPrefixed(Binary.uint8).pipe(Binary.ascii), Binary.uint8])
+      const either = G.choice([G.lengthPrefixed(Binary.uint8).pipe(Binary.ascii), Binary.uint8])
       assert.deepEqual(printOk(either, 65), [65])
     }))
 })
@@ -246,32 +242,35 @@ describe("bytes / lengthPrefixed / literal", () => {
 describe("printing policy", () => {
   it.effect("checks lossy transforms by default, including Schema encoding", () =>
     Effect.gen(function*() {
-      const rounded = Binary.uint8.pipe(G.transform({ decode: (value) => value, encode: Math.floor }))
-      assert.deepEqual(Array.from(Result.getOrThrow(Binary.printUnchecked(rounded, 1.5))), [1])
+      const rounded = Binary.uint8.pipe(
+        G.transform({ to: Schema.Finite, decode: (value) => value, encode: Math.floor }),
+      )
+      assert.deepEqual(Array.from(Result.getOrThrow(G.print(rounded, 1.5, { verify: false }))), [1])
       assert.equal(printFail(rounded, 1.5).issue._tag, "RoundTrip")
       assert.deepEqual(printOk(rounded, 1), [1])
-      const error = yield* Effect.flip(Schema.encodeEffect(Binary.codec(rounded, Schema.Finite))(1.5))
+      const error = yield* Effect.flip(Schema.encodeEffect(G.codec(rounded, Schema.Finite))(1.5))
       assert.match(SchemaIssue.makeFormatterDefault()(error.issue), /1\.5 prints as <01>, which reads back as 1/)
     }))
 })
 
 describe("codec", () => {
   const Frame = Schema.Struct({
-    version: Binary.bitSchema,
-    kind: Binary.uintSchema(7),
+    version: Schema.Literals([0, 1]),
+    kind: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 127 })),
     names: Schema.Array(Schema.String),
   })
   const frame = G.gen(function*() {
     const bits = yield* Binary.bits({ version: 1, kind: 7 })
-    const names = yield* Binary.lengthPrefixed(Binary.uint8).pipe(Binary.utf8, G.countPrefixed(Binary.uint8))
+    const names = yield* G.lengthPrefixed(Binary.uint8).pipe(Binary.utf8, G.countPrefixed(Binary.uint8))
     return { bits, names }
   }).pipe(
     G.transform({
+      to: Frame,
       decode: ({ bits, names }) => ({ ...bits, names }),
       encode: ({ names, ...bits }) => ({ bits, names }),
     }),
   )
-  const FrameFromBytes = Binary.codec(frame, Frame, { identifier: "Frame" })
+  const FrameFromBytes = G.codec(frame, Frame, { identifier: "Frame" })
   const wire = Uint8Array.of(0x85, 2, 1, 0x61, 2, 0x62, 0x63)
 
   it.effect("decodes and encodes a Uint8Array", () =>

@@ -1,7 +1,6 @@
 import { Console, Effect, Iterable, Result, Schema, SchemaIssue } from "effect"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 type Atom = Grammar.Type<typeof numberAtom | typeof stringAtom | typeof booleanAtom | typeof symbolAtom>
 
@@ -18,11 +17,7 @@ const numberAtom = Grammar.gen(function*() {
 
 const stringAtom = Grammar.gen(function*() {
   const value = yield* Grammar.regex(/"(?:[^"\\]|\\.)*"/, "string").pipe(
-    Grammar.transform({
-      to: Schema.String,
-      decode: Schema.decodeSync(Schema.fromJsonString(Schema.String)),
-      encode: Schema.encodeSync(Schema.fromJsonString(Schema.String)),
-    }),
+    Grammar.via(Schema.fromJsonString(Schema.String)),
   )
   return { kind: "string" as const, value }
 })
@@ -31,7 +26,7 @@ const booleanAtom = Grammar.gen(function*() {
   const value = yield* Grammar.choice([
     Grammar.regex(/#(?:true|t)(?=[\s()"'`;,]|$)/, "boolean").pipe(Grammar.skip("#t"), Grammar.as(true)),
     Grammar.regex(/#(?:false|f)(?=[\s()"'`;,]|$)/, "boolean").pipe(Grammar.skip("#f"), Grammar.as(false)),
-  ], { print: "first" })
+  ])
   return { kind: "boolean" as const, value }
 })
 
@@ -41,27 +36,19 @@ const symbolAtom = Grammar.gen(function*() {
 })
 
 const expr: Grammar.Grammar<Expr> = Grammar.suspend(
-  () =>
-    Grammar.dispatch(
-      "kind",
-      [
-        ["quote", quoteExpr],
-        ["list", list],
-        ["number", numberAtom],
-        ["string", stringAtom],
-        ["boolean", booleanAtom],
-        ["symbol", symbolAtom],
-      ] as const,
-    ),
+  () => Grammar.choice([quoteExpr, list, numberAtom, stringAtom, booleanAtom, symbolAtom]),
   "expr",
 )
 
+const trivia = Grammar.whitespace()
+const spaces = Grammar.whitespace(/\s+/, " ")
+
 const list = Grammar.gen(function*() {
   const elements = yield* expr.pipe(
-    Grammar.sepBy(Grammar.spaces),
+    Grammar.sepBy(spaces),
     Grammar.between(
-      Grammar.seq(Grammar.literal("("), Grammar.trivia),
-      Grammar.seq(Grammar.trivia, Grammar.literal(")")),
+      Grammar.seq("(", trivia),
+      Grammar.seq(trivia, ")"),
     ),
   )
   return { kind: "list" as const, elements }
@@ -138,8 +125,8 @@ const arityIssue = (node: List): Result.Result<Schema.FilterIssue, void> => {
   return Result.succeed({ path: [name], issue: `expected ${bound} argument(s), got ${arity}` })
 }
 
-const ValidScheme = GrammarSchema.codec(
-  expr.pipe(Grammar.between(Grammar.trivia, Grammar.trivia)),
+const ValidScheme = Grammar.codec(
+  expr.pipe(Grammar.between(trivia, trivia)),
   { identifier: "Scheme" },
 ).check(
   Schema.makeFilter((e: Expr) => Array.from(Iterable.filterMap(walkLists(e), arityIssue))),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect"
 
 import * as G from "../src/index.ts"
 import { parseWithEnv } from "../src/parse.ts"
@@ -39,13 +39,18 @@ describe("parser result regressions", () => {
       const calls: Array<string> = []
       const character = (name: string, expected: string) =>
         G.regex(/./).pipe(
-          G.transformOrFail({
-            decode: (value) => {
-              calls.push(name)
-              return value === expected ? Result.succeed(value) : Result.fail(name)
-            },
-            encode: (value: string) => Result.succeed(value),
-          }),
+          G.via(Schema.String.pipe(Schema.decodeTo(
+            Schema.String,
+            SchemaTransformation.transformOrFail({
+              decode: (value) => {
+                calls.push(name)
+                return value === expected
+                  ? Effect.succeed(value)
+                  : Effect.fail(new SchemaIssue.InvalidValue({ message: name }))
+              },
+              encode: (value) => Effect.succeed(value),
+            }),
+          ))),
         )
       const grammar = character("inner", "x").pipe(
         G.between(character("open", "(").pipe(G.skip("(")), character("close", ")").pipe(G.skip(")"))),
@@ -105,6 +110,7 @@ describe("parser result regressions", () => {
     Effect.sync(() => {
       const small = G.integer.pipe(
         G.transform({
+          to: Schema.Finite,
           decode: (n) => n,
           encode: (n) => n,
         }),

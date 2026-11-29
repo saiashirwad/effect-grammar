@@ -1,20 +1,18 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
-const offset = Grammar.integer.pipe(Grammar.filter((value: number) => value >= 0, "a non-negative byte offset"))
+const offset = Grammar.integer.pipe(Grammar.via(Schema.isGreaterThanOrEqualTo(0)))
 
-const closed = Grammar.gen(function*() {
-  const start = yield* offset
-  yield* Grammar.literal("-")
-  const end = yield* offset
-  return { kind: "closed" as const, start, end }
-}).pipe(
-  Grammar.filter(
-    (range: { start: number; end: number }) => range.start <= range.end,
-    "a range whose start does not exceed its end",
-  ),
+const closed = Grammar.filter(
+  Grammar.gen(function*() {
+    const start = yield* offset
+    yield* Grammar.literal("-")
+    const end = yield* offset
+    return { kind: "closed" as const, start, end }
+  }),
+  (range) => range.start <= range.end,
+  "a range whose start does not exceed its end",
 )
 
 const open = Grammar.gen(function*() {
@@ -25,19 +23,12 @@ const open = Grammar.gen(function*() {
 
 const suffix = Grammar.gen(function*() {
   yield* Grammar.literal("-")
-  const length = yield* Grammar.integer.pipe(Grammar.filter((value: number) => value > 0, "a positive suffix length"))
+  const length = yield* Grammar.integer.pipe(Grammar.via(Schema.isGreaterThan(0)))
   return { kind: "suffix" as const, length }
 })
 
-export const ByteRangeCodec = GrammarSchema.codec(
-  Grammar.dispatch(
-    "kind",
-    [
-      ["closed", closed],
-      ["open", open],
-      ["suffix", suffix],
-    ] as const,
-  ).pipe(Grammar.sepBy(",", { min: 1 }), Grammar.prefix("bytes=")),
+export const ByteRangeCodec = Grammar.codec(
+  Grammar.choice([closed, open, suffix]).pipe(Grammar.sepBy(",", { min: 1 }), Grammar.prefix("bytes=")),
   { identifier: "ByteRanges" },
 )
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 
 import type { Node } from "../src/core.ts"
 import * as G from "../src/index.ts"
@@ -32,10 +32,7 @@ const matchGrammar = G.gen(function*() {
   const kind = yield* G.choice([G.literal("n").pipe(G.as("n" as const)), G.literal("s").pipe(G.as("s" as const))])
   const value = yield* G.match(
     kind,
-    [
-      ["n", G.integer],
-      ["s", word],
-    ] as const,
+    { n: G.integer, s: word },
   )
   return { kind, value }
 })
@@ -68,21 +65,13 @@ const table = {
   }),
   Optional: row({ grammar: G.optional(G.integer), text: "42", value: 42 }),
   Surrounded: row({ grammar: G.integer.pipe(G.between("[", "]")), text: "[42]", value: 42 }),
-  Dispatch: row({
-    grammar: G.dispatch("kind", [
-      ["n", G.struct({ kind: G.literal("n").pipe(G.as("n" as const)), value: G.integer })],
-      ["s", G.struct({ kind: G.literal("s").pipe(G.as("s" as const)), value: word })],
-    ]),
-    text: "sab",
-    value: { kind: "s", value: "ab" },
-  }),
   Repeat: row({
     grammar: G.regex(/[a-z]/, "ch").pipe(G.many()),
     text: "abc",
     value: ["a", "b", "c"],
   }),
   Transform: row({
-    grammar: G.regex(/\d+/, "d").pipe(G.transform({ decode: Number, encode: String })),
+    grammar: G.regex(/\d+/, "d").pipe(G.transform({ to: Schema.Finite, decode: Number, encode: String })),
     text: "7",
     value: 7,
   }),
@@ -111,6 +100,16 @@ const table = {
     grammar: takeGrammar,
     text: "2:ab",
     value: { length: 2, payload: "ab" },
+  }),
+  Derive: row({
+    grammar: G.gen(function*() {
+      const count = yield* G.integer.pipe(G.suffix(":"))
+      const letters = yield* G.regex(/[a-z]/, "ch").pipe(G.repeat(count))
+      yield* G.derive(count, letters, (all) => all.length)
+      return letters
+    }),
+    text: "2:ab",
+    value: ["a", "b"],
   }),
 } satisfies Record<Node["_tag"], Checks>
 

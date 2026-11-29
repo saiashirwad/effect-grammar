@@ -28,7 +28,6 @@ derive an Effect `Schema` codec from it.
 ```ts
 import { Schema } from "effect"
 import * as G from "effect-grammar"
-import * as GrammarSchema from "effect-grammar/Schema"
 
 const endpoint = G.gen(function*() {
   yield* G.literal("https://")
@@ -38,7 +37,7 @@ const endpoint = G.gen(function*() {
   return { host, port }
 })
 
-const Endpoint = GrammarSchema.codec(endpoint)
+const Endpoint = G.codec(endpoint)
 // Schema.Codec<{ host: string; port: number }, string>
 
 Schema.decodeSync(Endpoint)("https://effect.website:443")
@@ -93,11 +92,22 @@ it during `gen`. Testing `if (ref)` checks placeholder truthiness, not the
 parsed value.
 
 To map values, use `G.transform` with decode and encode callbacks on the
-completed grammar. `G.filter` checks a predicate in both directions.
+completed grammar. To validate or convert them with a Schema, use `G.via`.
+`G.filter` checks a predicate in both directions.
+
+Combinators that take a grammar are dual: `G.many(item)` and
+`item.pipe(G.many())` are the same. Write callbacks data-first, as in
+`G.filter(G.integer, (n) => n > 0, "positive")`, so `n` is inferred from the
+grammar. In a `pipe` the callback has no input type yet and needs an annotation.
 
 You must include every value-producing yield in the return layout, or explicitly
 discard it by choosing a print representation with `G.skip(printAs)`.
-Syntax-only yields do not need to be returned.
+Syntax-only yields do not need to be returned. This also applies to `seq` and
+`as`, and is checked when the grammar is built.
+
+A suspended grammar cannot be inspected until it resolves, so a gen that omits
+one is checked when its thunk first resolves, not when the gen is built. A
+recursive grammar with no value just works with `G.suspend(() => g)`.
 
 ## Values that depend on earlier values
 
@@ -121,10 +131,11 @@ G.print(netstring, { length: 3, payload: "hello" })
 ```
 
 This text variant of a netstring counts JavaScript UTF-16 code units, not
-encoded bytes. Use `Binary` for byte-oriented formats.
+encoded bytes. Use `effect-grammar/Binary` for byte-oriented formats.
 
-Printing verifies the dependency but does not compute it. To have the printer
-compute the length automatically, wrap the payload in `G.lengthPrefixed`:
+Printing verifies a dependency; it does not compute one unless you say how. To
+have the printer compute the length automatically, wrap the payload in
+`G.lengthPrefixed`:
 
 ```ts
 const payload = G.lengthPrefixed(G.integer.pipe(G.suffix(":"))).pipe(
@@ -135,12 +146,47 @@ G.print(payload, "hello")
 // Success: "5:hello,"
 ```
 
+### Computed wire fields
+
+A count is not always next to what it counts. In a DNS message, `qdcount` is
+followed by three other counts before the questions. `G.derive(target, source,
+compute)` declares the count as a function of another step, so the value carries
+no count:
+
+```ts
+const query = G.gen(function*() {
+  const id = yield* B.uint16
+  const qdcount = yield* B.uint16
+  const ancount = yield* B.uint16
+  const questions = yield* question.pipe(G.repeat(qdcount))
+  yield* G.derive(qdcount, questions, (all) => all.length)
+  return { id, ancount, questions }
+})
+```
+
+- **Printing** computes `compute(source)` and writes it where `qdcount` sits.
+  Later steps such as `G.repeat(question, qdcount)` see the computed value.
+- **Parsing** checks that the parsed `qdcount` equals `compute(questions)` with
+  `Equal.equals`, and fails naming the step if it does not.
+- `target` must be a whole step's `Ref`, and the gen may leave it out of its
+  return. `source` is a `Ref` from the same gen, or one of its fields, and the
+  gen must return it. Breaking either rule throws when the gen is built.
+- If the return does hold `target`, printing checks it against the computed
+  value instead of overwriting it.
+- `G.codec` leaves derived fields out of the value schema.
+
+`G.lengthPrefixed` and `G.countPrefixed` are small compositions of `G.derive`.
+
 Other ways to use dependent values:
 
-- `G.get(ref, "field")` reads a field from an object `Ref`.
-- `G.match(ref, entries)` chooses grammar branches based on a `Ref`.
+- `ref.field` is a `Ref` to a field of an object `Ref`, and `ref[0]` to a tuple
+  item. It nests: `header.layout.size`. Fields named like `Object.prototype`
+  members, such as `constructor`, are not reachable, and a `Ref` to a union that
+  includes a primitive or `undefined` has no fields.
+- `G.match(ref, { key: grammar, ... })` chooses grammar branches based on a
+  string or number `Ref`.
 - `G.countPrefixed` derives array item counts.
-- `G.repeat(count)(item)` accepts a number or a `Ref<number>`.
+- `G.repeat(item, count)` accepts a number or a `Ref<number>`.
 
 ## Binary formats
 
@@ -163,37 +209,41 @@ Shared combinators from the `effect-grammar` root work on both text and bytes.
 import * as G from "effect-grammar"
 import * as Binary from "effect-grammar/Binary"
 
-const strings = Binary.lengthPrefixed(Binary.uint8).pipe(
+const strings = G.lengthPrefixed(Binary.uint8).pipe(
   Binary.utf8,
   G.countPrefixed(Binary.uint8),
 )
 
-Binary.print(strings, ["€", "yo"])
+G.print(strings, ["€", "yo"])
 // Success: bytes 02 03 e2 82 ac 02 79 6f
 ```
 
 The first byte counts the array items. The following prefixes count encoded
 UTF-8 bytes, so `"€"` takes 3 bytes.
 
-`Binary.bytes(size)` checks a supplied size. `Binary.lengthPrefixed` computes
-the encoded byte length when printing.
+`Binary.bytes(size)` checks a supplied size. `G.lengthPrefixed` computes the
+encoded byte length when printing.
 
-Types keep text and byte grammars separate in runners and codecs.
-`G.literal(":")` introduces text syntax. Use `G.suffix(Binary.literal(0))` for
-explicit byte delimiters. `G.empty` is neutral and works in both domains.
+The root runners and `G.codec` follow the grammar's domain. A bytes grammar
+parses and prints `Uint8Array`, and its codec encodes to `Uint8Array`. A neutral
+grammar parses from whichever input it is given and prints text. Types keep text
+and byte grammars separate, and a grammar that mixes both throws at
+construction. `G.literal(":")` introduces text syntax. Use
+`G.suffix(Binary.literal(0))` for explicit byte delimiters. `G.empty` is neutral
+and works in both domains.
 
 ## Useful combinators
 
-| Operation      | Text                                       | Bytes                                                   |
-| -------------- | ------------------------------------------ | ------------------------------------------------------- |
-| Structure      | `G.struct`, `G.tuple`, `G.gen`             | Shared `G` combinators                                  |
-| Alternation    | `G.choice`, `G.taggedChoice`, `G.optional` | Shared `G` combinators                                  |
-| Repetition     | `G.many`, `G.sepBy`, `G.repeat`            | Shared `G` combinators                                  |
-| Fixed syntax   | `G.literal("x")`                           | `Binary.literal(0x78)`                                  |
-| Payload size   | `G.take(size)`                             | `Binary.bytes(size)`                                    |
-| Payload prefix | `G.lengthPrefixed(length)`                 | `Binary.lengthPrefixed(length)`                         |
-| Count prefix   | `G.countPrefixed(count)`                   | Shared `G.countPrefixed`                                |
-| Runners        | `G.parse`, `G.print`, `G.printUnchecked`   | `Binary.parse`, `Binary.print`, `Binary.printUnchecked` |
+| Operation      | Text                            | Bytes                      |
+| -------------- | ------------------------------- | -------------------------- |
+| Structure      | `G.struct`, `G.tuple`, `G.gen`  | Shared `G` combinators     |
+| Alternation    | `G.choice`, `G.optional`        | Shared `G` combinators     |
+| Repetition     | `G.many`, `G.sepBy`, `G.repeat` | Shared `G` combinators     |
+| Fixed syntax   | `G.literal("x")`                | `Binary.literal(0x78)`     |
+| Payload size   | `G.take(size)`                  | `Binary.bytes(size)`       |
+| Payload prefix | `G.lengthPrefixed(length)`      | `G.lengthPrefixed(length)` |
+| Count prefix   | `G.countPrefixed(count)`        | Shared `G.countPrefixed`   |
+| Runners        | `G.parse`, `G.print`            | `G.parse`, `G.print`       |
 
 ## Checked printing
 
@@ -216,27 +266,38 @@ values.
 ### Skipping the final check
 
 Because it parses the output again, checked printing costs an extra pass.
-`G.printUnchecked` skips this final whole-grammar verification but still
-enforces local constraints like regular expressions, lengths, and filters.
+`G.print(grammar, value, { verify: false })` skips this final whole-grammar
+verification but still enforces local constraints like regular expressions,
+lengths, and filters. `G.codec(grammar, { verify: false })` does the same when
+encoding.
 
-### Choice printing policies
+### How a choice prints
 
-`G.choice` has two print policies:
+`G.choice(branches, options?)` picks the branch to print in one of three ways:
 
-- **`"roundTrip"` (default):** reparses each printable candidate through the
-  choice and accepts one that returns an equal value. `G.printUnchecked` retains
-  this branch check.
-- **`"first"`:** takes the first branch that prints, without checking it through
-  the choice. Use `{ print: "first" }` when branches cannot overlap.
+- **By tag (O(1)):** when every branch returns a constant field under the same
+  key with distinct values (`kind: "closed" | "open" | "suffix"`), printing
+  reads that field and prints only the matching branch. Detection reads `gen`
+  and `struct` layouts, `as`, and wrappers that keep the value. Pass `{ by:
+  "kind" }` to name the field for branches behind `suspend` or `transform`;
+  `choice` throws if a branch's tag cannot be read.
+- **First (default otherwise):** takes the first branch that prints, without
+  re-parsing it.
+- **`{ backtrack: "roundTrip" }`:** reparses each printable candidate through
+  the choice and keeps the first that returns an equal value, skipping tag
+  detection unless `by` names a field. Use it for branches that genuinely
+  overlap. It costs a parse per choice node, so nested choices print in
+  quadratic time.
 
-`G.print` performs the final whole-grammar verification with either policy.
+`G.print` performs the final whole-grammar verification with every mode, so a
+value printed through the wrong branch is rejected rather than returned.
 
 ## Schema codecs
 
-- `GrammarSchema.codec(grammar)` returns a `Schema.Codec<A, string>`.
-- `Binary.codec(grammar)` returns a `Schema.Codec<A, Uint8Array>`.
+- `G.codec(grammar)` returns a `Schema.Codec<A, string>` for a text grammar and
+  a `Schema.Codec<A, Uint8Array>` for a bytes grammar.
 
-Both codecs derive a value schema from the grammar:
+Codecs derive a value schema from the grammar:
 
 - **Decoding** parses the input, then validates the result.
 - **Encoding** validates the value, then prints it with checked printing.
@@ -245,25 +306,48 @@ Use `Schema.toType(codec)` to get only the value schema.
 
 ### What derives automatically
 
-- **Structure:** products, `gen` layouts, constants, choices, `dispatch`,
-  optional fields, and recursion.
+- **Structure:** products, `gen` layouts, constants, choices, optional fields,
+  and recursion.
 - **Constraints:** repetition bounds, labels, filters, full-match `regex`, and
   lengths for `take` and `Binary.bytes`.
 - **Built-in values:** `integer`, binary integer ranges, floats, `bits`,
   `ascii`, and `utf8`.
 
 Fields returned from `G.optional` are **required keys** whose value may be
-`undefined`.
+`undefined`. `G.optional(inner, { default })` parses an absent value as the
+default and prints the default as absent, so the field is never `undefined`.
+
+For whitespace, `G.whitespace()` skips any run and prints nothing;
+`G.whitespace(/\s+/, " ")` requires one and prints a space. `G.suffix(token,
+trivia)` follows a token with such trivia.
 
 Derivation does not rerun already constructed `gen` blocks or run decode,
 encode, or predicate callbacks. It resolves suspension thunks, which may
 construct and run new `gen` blocks.
 
-### Custom transformations
+### Schemas and transformations
 
-`G.transform` and `G.transformOrFail` cannot be read backwards. A custom
-transform must declare the schema of its decoded values with `to` when deriving
-a codec:
+`G.via(schema)` runs a `Schema.Codec<B, A>` over a grammar of `A`. Parsing
+decodes, printing encodes, and `codec` derives from the schema's type side, so
+one constraint holds on all three paths:
+
+```ts
+const port = G.integer.pipe(
+  G.via(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
+)
+
+G.parse(port, "70000") // fails
+G.print(port, 70000) // fails
+Schema.decodeSync(G.codec(port))("70000") // throws
+```
+
+A schema built with `SchemaTransformation.transformOrFail` covers fallible
+conversions, such as `Schema.fromJsonString(Schema.String)` over a quoted
+string.
+
+`G.transform({ to, decode, encode })` takes plain callbacks, and `to` is
+required. Parsing validates the decoded value against `to`, printing validates
+the value before `encode`, and `codec` derives from it:
 
 ```ts
 const percent = G.regex(/\d+%/, "percent").pipe(
@@ -275,12 +359,17 @@ const percent = G.regex(/\d+%/, "percent").pipe(
 )
 ```
 
-`codec` throws if a transform lacks `to`, naming the transform and its path.
+Only the type side of `to` is used. `codec` includes `G.filter` predicates and
+`G.via(check)` checks as schema checks, so a constraint stated once needs no
+matching `to`.
 
-`to` describes the transform's output type; only its type side is used. The
-codec validates decoded values and encode inputs against it.
+`G.via` takes a schema, such as `Schema.fromJsonString(Schema.String)`, or a
+check that keeps the type: `G.integer.pipe(G.via(Schema.isBetween({ minimum: 1,
+maximum: 65535 })))` enforces the range in parse, print, and `codec`, with the
+check's message.
 
-`G.parse` and `G.print` ignore `to`. It does not steer choice backtracking.
+`G.transform` and `G.via` cannot be read backwards. `to` does not steer choice
+backtracking.
 
 ### Dependent values and printability
 
@@ -292,7 +381,7 @@ characters` at `["payload"]`.
 Dependencies on references from an enclosing `gen` are **not part of the
 schema** when those references cross into:
 
-- A `choice`, `dispatch`, or `match` branch.
+- A `choice` or `match` branch.
 - An `optional` or repeated item.
 - A transform or suspension.
 
@@ -315,13 +404,14 @@ use Schema transformations and services. The grammar's values must match the
 target's encoded side:
 
 ```ts
-const StrictEndpoint = GrammarSchema.codec(
+const StrictEndpoint = G.codec(
   endpoint,
   Schema.Struct({ host: Schema.NonEmptyString, port: Schema.Int }),
 )
 ```
 
-With an explicit target, the grammar's transforms do not need `to`.
+With an explicit target, the output is validated against the target, not the
+grammar's own derived schema.
 
 ### Recursive codec performance limits
 
@@ -335,9 +425,8 @@ schema can expand into many paths.
 To manage the cost:
 
 - **Reuse codecs.** Construct them once to avoid repeated derivation.
-- **Supply a target schema.** `GrammarSchema.codec(grammar, target)` and
-  `Binary.codec(grammar, target)` bypass automatic derivation. The target must
-  supply the value constraints you need.
+- **Supply a target schema.** `G.codec(grammar, target)` bypasses automatic
+  derivation. The target must supply the value constraints you need.
 
 An explicit target does not remove parser or printer recursion costs. It also
 does not guarantee cheap target-schema validation.
@@ -368,18 +457,20 @@ Testing.assertParsePrintCanonical(G.integer, "007")
 - `assertPrintParse` checks a single value.
 - `checkCanonicalization` tests accepted inputs for value preservation and
   idempotent canonical output.
-- `Testing.Binary` provides the same helpers for byte grammars.
+- The helpers work on text and bytes grammars. A bytes grammar takes and returns
+  `Uint8Array`.
 
-These helpers use `printUnchecked` so failures provide targeted messages instead
-of failing at the printer's final check.
+These helpers print with `{ verify: false }` so failures provide targeted
+messages instead of failing at the printer's final check.
 
 ### Diagnostics
 
 If your grammar behaves unexpectedly, `G.diagnose(grammar)` inspects its
 structure and reports:
 
-- Unreturned values.
 - Invalid reference scopes.
+- Broken suspensions, including omitted gen steps that turn out to produce a
+  value.
 - Unbounded repetitions whose items can match empty input.
 
 ```ts
@@ -394,13 +485,10 @@ An empty issues list does not prove all inputs parse or all values print.
 
 ## Exports
 
-- `effect-grammar` – Shared structural combinators, text terminals, `parse`,
-  `print`, `printUnchecked`, `diagnose`.
-- `effect-grammar/Binary` – Byte terminals, binary runners, integer and bit
-  schemas, text encodings, and binary Schema `codec`.
-- `effect-grammar/Schema` – The text `codec` adapter for Effect Schema.
-- `effect-grammar/Text` – Re-exports everything in the root plus the text Schema
-  `codec`.
+- `effect-grammar` – Combinators, text terminals, domain-polymorphic `parse`,
+  `print`, `codec`, `lengthPrefixed`, `diagnose`.
+- `effect-grammar/Binary` – Byte terminals, integers, bit layouts, and text
+  encodings.
 - `effect-grammar/testing` – Round-trip law assertions and properties for text
   and bytes.
 
@@ -419,8 +507,8 @@ An empty issues list does not prove all inputs parse or all values print.
 - **Monadic parsers** allow arbitrary dependencies using opaque functions but
   hide the structure needed for printing.
 
-By providing a constrained dependency system (`Ref`, `G.get`, `G.match`), this
-library keeps the grammar inspectable enough to reverse while remaining
+By providing a constrained dependency system (`Ref`, `G.derive`, `G.match`),
+this library keeps the grammar inspectable enough to reverse while remaining
 expressive enough to handle length prefixes and tags.
 
 Related work:

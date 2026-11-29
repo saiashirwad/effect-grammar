@@ -1,4 +1,4 @@
-import { Equal, Predicate, Schema } from "effect"
+import { Equal, Predicate, Schema, type SchemaAST } from "effect"
 
 import {
   type AnyGrammar,
@@ -6,17 +6,17 @@ import {
   type Domain,
   type Expr,
   isCount,
+  matches,
   matchesWhole,
   type Node,
   nodeOf,
   resolve,
+  type ReturnLayout,
   type ScopeId,
   type Suspension,
   type Value,
 } from "../core.ts"
 import { exceptionMessage, preview } from "../errors.ts"
-import { describe } from "./describe.ts"
-import type { ReturnLayout } from "./generator.ts"
 import { type Emit, emitSchema, type ValueNode } from "./value-schema.ts"
 
 type ValuePath = ReadonlyArray<PropertyKey>
@@ -137,11 +137,11 @@ const units = (domain: Domain, count: Value): string =>
   `${preview(count)} ${domain === "bytes" ? "byte" : "character"}${count === 1 ? "" : "s"}`
 
 const lengthDependency = (
-  expr: Expr | undefined,
+  expr: Expr,
   expected: (bound: Value) => string,
   holds: (length: number, bound: number) => boolean,
 ): ReadonlyArray<Dependency> =>
-  expr === undefined || expr._tag === "Const" ? [] : [{
+  expr._tag === "Const" ? [] : [{
     expr,
     at: [],
     holds: (value, bound) => {
@@ -151,35 +151,34 @@ const lengthDependency = (
   }]
 
 const deriveRepeat = (node: Extract<Node, { readonly _tag: "Repeat" }>, item: ValueNode): Derived => {
-  const { min, max } = node
   const array: ValueNode = { _tag: "Array", item }
-  const check = min._tag === "Const" && max?._tag === "Const"
-    ? Schema.isLengthBetween(min.value, max.value)
-    : min._tag === "Const" && min.value > 0
-    ? Schema.isMinLength(min.value)
-    : max?._tag === "Const"
-    ? Schema.isMaxLength(max.value)
-    : undefined
-  const output: ValueNode = check === undefined ? array : { _tag: "Check", inner: array, check: () => check }
-  const dependencies = min === max
-    ? lengthDependency(min, (bound) => `${preview(bound)} items`, (length, bound) => length === bound)
-    : [
-      ...lengthDependency(min, (bound) => `at least ${preview(bound)} items`, (length, bound) => length >= bound),
-      ...lengthDependency(max, (bound) => `at most ${preview(bound)} items`, (length, bound) => length <= bound),
-    ]
-  return { output, dependencies }
+  const checked = (check: SchemaAST.Check<ReadonlyArray<unknown>>): ValueNode => ({
+    _tag: "Check",
+    inner: array,
+    check: () => check,
+  })
+  const { bounds } = node
+  if (bounds._tag === "Between") {
+    const { min, max } = bounds
+    if (max !== undefined) return independent(checked(Schema.isLengthBetween(min, max)))
+    return independent(min > 0 ? checked(Schema.isMinLength(min)) : array)
+  }
+  const { count } = bounds
+  if (count._tag === "Const") return independent(checked(Schema.isLengthBetween(count.value, count.value)))
+  return {
+    output: array,
+    dependencies: lengthDependency(count, (bound) => `${preview(bound)} items`, (length, bound) => length === bound),
+  }
 }
 
 const union = (members: ReadonlyArray<ValueNode>): ValueNode => ({ _tag: "Union", members })
-
-const where = (path: GraphPath): string =>
-  path.length === 0 ? "the root" : path.map((part) => (Predicate.isNumber(part) ? `[${part}]` : `.${part}`)).join("")
 
 const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => {
   const node = nodeOf(grammar)
   switch (node._tag) {
     case "Literal":
     case "Skip":
+    case "Derive":
       return leaf(Schema.Void)
     case "Regex":
       return leaf(
@@ -210,30 +209,28 @@ const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => 
     }
     case "Sequence":
       return deriveSequence(node, path, state)
-    case "Choice":
-      return independent(
-        union(node.options.map((option, index) => derive(option, [...path, "options", index], state).output)),
-      )
+    case "Choice": {
+      const options = node.options.map((option, index) => derive(option, [...path, "options", index], state).output)
+      if (node.print._tag !== "Tag") return independent(union(options))
+      const { tag } = node.print
+      const keys = node.print.keys()
+      // Tag printing picks a branch by its key, so each branch also checks that key.
+      return independent(union(options.map((inner, index) => ({
+        _tag: "Check",
+        inner,
+        check: () =>
+          Schema.makeFilter((value: Value) =>
+            Predicate.isObject(value) && Object.hasOwn(value, tag) && Object.is(value[tag], keys[index])
+              ? undefined
+              : { path: [tag], issue: `Expected ${preview(keys[index])}` }
+          ),
+      }))))
+    }
     case "Optional":
       return independent(union([
         derive(node.inner, [...path, "inner"], state).output,
         { _tag: "Schema", schema: Schema.Undefined },
       ]))
-    case "Dispatch":
-      return independent(
-        union(
-          node.cases.map(({ key, grammar: branch }, index) => ({
-            _tag: "Check",
-            inner: derive(branch, [...path, "cases", index, "grammar"], state).output,
-            check: () =>
-              Schema.makeFilter((value: Value) =>
-                Predicate.isObject(value) && Object.hasOwn(value, node.tag) && Object.is(value[node.tag], key)
-                  ? undefined
-                  : { path: [node.tag], issue: `Expected ${preview(key)}` }
-              ),
-          })),
-        ),
-      )
     case "Match": {
       const cases = node.cases.map(({ key, grammar: branch }, index) => ({
         key,
@@ -246,7 +243,7 @@ const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => 
           expr: node.scrutinee,
           at: [],
           holds: (value, key, emit) => {
-            const matchCase = cases.find((candidate) => Object.is(candidate.key, key))
+            const matchCase = cases.find((candidate) => matches(candidate.key, key))
             if (matchCase === undefined) return `Expected a match case for ${preview(key)}`
             let is = guards.get(matchCase.output)
             if (is === undefined) {
@@ -277,15 +274,8 @@ const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => 
       }, { expected: node.name })
       return { ...inner, output: { _tag: "Check", inner: inner.output, check: () => check } }
     }
-    case "Transform": {
-      if (node.schema === undefined) {
-        throw new Error(
-          `codec: the transform of ${describe(node.inner)} at ${where(path)} declares no output schema; `
-            + "pass `to` to transform or transformOrFail, or pass a target schema to codec",
-        )
-      }
+    case "Transform":
       return independent(node.schema((child) => derive(child, [...path, "inner"], state).output))
-    }
     case "Suspend": {
       const known = state.suspensions.get(node)
       if (known !== undefined) return independent(known)
