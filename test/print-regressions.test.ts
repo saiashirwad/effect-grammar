@@ -118,7 +118,7 @@ describe("printer sequencing and exception boundaries", () => {
           },
         )
         // Inspect printer reads only; the adjacent integers are intentionally ambiguous on parse.
-        assert.equal(Result.getOrThrow(G.printUnchecked(grammar, value)), "12")
+        assert.equal(Result.getOrThrow(G.print(grammar, value, { verify: false })), "12")
         assert.deepEqual(calls, ["keys", "descriptor:first", "descriptor:second", "get:first", "get:second"])
       }
     }))
@@ -252,7 +252,7 @@ describe("printer sequencing and exception boundaries", () => {
           throw thrown
         },
       }
-      const grammar = G.dispatch("kind", [["x", G.literal("x").pipe(G.as({ kind: "x" as const }))]] as const)
+      const grammar = G.choice([G.struct({ kind: G.literal("x").pipe(G.as("x" as const)) })], { by: "kind" })
       const transformed = grammar.pipe(G.transform({
         to: anything<{ readonly kind: "x" }>(),
         decode: (value) => value,
@@ -273,7 +273,7 @@ describe("printer sequencing and exception boundaries", () => {
         ]
       ) {
         assert.deepEqual(printFail(wrapped, value).issue, issue)
-        const unchecked = G.printUnchecked(wrapped, value)
+        const unchecked = G.print(wrapped, value, { verify: false })
         assert.ok(Result.isFailure(unchecked))
         assert.deepEqual(unchecked.failure.issue, issue)
       }

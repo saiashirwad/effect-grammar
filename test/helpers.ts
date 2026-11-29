@@ -18,13 +18,13 @@ export const parseFail = <A>(grammar: Grammar.Grammar<A>, input: string): Gramma
   return r.failure
 }
 
-export const printOk = <A>(grammar: Grammar.Grammar<A>, value: A): string => {
+export const printOk = <A>(grammar: Grammar.Grammar<A>, value: NoInfer<A>): string => {
   const r = Grammar.print(grammar, value)
   if (Result.isFailure(r)) assert.fail(`expected print success, got ${r.failure.message}`)
   return r.success
 }
 
-export const printFail = <A>(grammar: Grammar.Grammar<A>, value: A): Grammar.PrintError => {
+export const printFail = <A>(grammar: Grammar.Grammar<A>, value: NoInfer<A>): Grammar.PrintError => {
   const r = Grammar.print(grammar, value)
   if (Result.isSuccess(r)) {
     assert.fail(`expected print failure, got ${JSON.stringify(r.success)}`)

@@ -31,10 +31,10 @@ const frame = Grammar.gen(function*() {
   yield* Grammar.literal(":")
   const body = yield* Grammar.match(
     parsedHeader.kind,
-    [
-      ["text", Grammar.take(parsedHeader.size)],
-      ["bits", Grammar.regex(/[01]/, "bit").pipe(Grammar.repeat(parsedHeader.size))],
-    ] as const,
+    {
+      text: Grammar.take(parsedHeader.size),
+      bits: Grammar.regex(/[01]/, "bit").pipe(Grammar.repeat(parsedHeader.size)),
+    },
   )
   return { header: parsedHeader, body }
 })
@@ -104,9 +104,9 @@ const program = Effect.gen(function*() {
   const rounded = Grammar.integer.pipe(
     Grammar.transform({ to: Schema.Finite, decode: (value) => value, encode: Math.floor }),
   )
-  yield* Console.log("── checked and unchecked printing ───────────────────")
-  yield* Console.log(show("print 1.5  (rejects a lossy round trip)", Grammar.print(rounded, 1.5)))
-  yield* Console.log(show("printUnchecked 1.5  (prints 1)", Grammar.printUnchecked(rounded, 1.5)))
+  yield* Console.log("── verified and unverified printing ───────────────────")
+  yield* Console.log(show("print 1.5  (verify rejects a lossy round trip)", Grammar.print(rounded, 1.5)))
+  yield* Console.log(show("print 1.5, verify: false  (prints 1)", Grammar.print(rounded, 1.5, { verify: false })))
 })
 
 program.pipe(Effect.runSync)

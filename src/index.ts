@@ -5,7 +5,6 @@ export {
   choice,
   type ChoiceOptions,
   derive,
-  dispatch,
   empty,
   filter,
   gen,
@@ -35,19 +34,9 @@ export {
   via,
 } from "./combinators.ts"
 export type { Domain, Grammar, Ref, Type } from "./core.ts"
-export {
-  countPrefixed,
-  defaulted,
-  flag,
-  integer,
-  lengthPrefixed,
-  lexeme,
-  literals,
-  symbol,
-  taggedChoice,
-} from "./derived.ts"
+export { countPrefixed, defaulted, flag, integer, lengthPrefixed, lexeme, literals, symbol } from "./derived.ts"
 export { ParseError, PrintError, type PrintIssue } from "./errors.ts"
 export { describe } from "./internal/describe.ts"
 export { codec, type CodecOptions } from "./internal/schema.ts"
 export { parse } from "./parse.ts"
-export { print, printUnchecked } from "./print.ts"
+export { print, type PrintOptions } from "./print.ts"

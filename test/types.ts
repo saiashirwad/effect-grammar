@@ -4,11 +4,6 @@ import * as G from "../src/index.ts"
 
 const kindOf = G.literals("a", "b")
 
-// @ts-expect-error taggedChoice cannot use "value" as its tag
-G.taggedChoice("value", [["number", G.integer]] as const)
-const dynamicTag: string = "kind"
-G.taggedChoice(dynamicTag, [["number", G.integer]] as const)
-
 G.gen(function*() {
   const kind = yield* kindOf
   // @ts-expect-error a Ref is not a string
@@ -19,14 +14,14 @@ G.gen(function*() {
 G.gen(function*() {
   const kind = yield* kindOf
   // @ts-expect-error missing case "b"
-  const value = yield* G.match(kind, [["a", G.integer]] as const)
+  const value = yield* G.match(kind, { a: G.integer })
   return { kind, value }
 })
 
 G.gen(function*() {
   const n = yield* G.optional(G.integer)
   // @ts-expect-error number | undefined is not a key
-  const value = yield* G.match(n, [[1, G.integer]] as const)
+  const value = yield* G.match(n, { 1: G.integer })
   return { n, value }
 })
 
@@ -79,10 +74,7 @@ const matched = G.gen(function*() {
   const kind = yield* kindOf
   const value = yield* G.match(
     kind,
-    [
-      ["a", G.integer],
-      ["b", G.regex(/x/, "x")],
-    ] as const,
+    { a: G.integer, b: G.regex(/x/, "x") },
   )
   return { kind, value }
 })
@@ -98,10 +90,7 @@ G.gen(function*() {
   const h = yield* header
   const body = yield* G.match(
     h.kind,
-    [
-      ["a", G.take(h.size)],
-      ["b", G.integer.pipe(G.repeat(h.size))],
-    ] as const,
+    { a: G.take(h.size), b: G.integer.pipe(G.repeat(h.size)) },
   )
   const kindRef: G.Ref<"a" | "b"> = h.kind
   const sizeRef: G.Ref<number> = h.size
@@ -135,24 +124,12 @@ const voidChoice: G.Grammar<void> = G.choice([G.literal("a"), G.literal("b")])
 
 // @ts-expect-error a choice needs at least one branch
 G.choice([])
-// @ts-expect-error unknown printing policy
-G.choice([G.integer], { print: "checked" })
+// @ts-expect-error unknown backtrack policy
+G.choice([G.integer], { backtrack: "checked" })
 const choiceBranches = [G.integer, G.literal("x").pipe(G.as("x"))] as const
-const choicePolicy: G.ChoiceOptions = { print: "roundTrip" }
+const choicePolicy: G.ChoiceOptions = { backtrack: "roundTrip" }
 const policyChoice: G.Grammar<number | "x"> = G.choice(choiceBranches, choicePolicy)
 void policyChoice
-
-const tagged = G.taggedChoice(
-  "kind",
-  [
-    ["number", G.integer],
-    [true, G.literal("x").pipe(G.as("x"))],
-  ] as const,
-)
-const taggedValue: G.Type<typeof tagged> = { kind: true, value: "x" }
-// @ts-expect-error the payload must match the selected tag
-const wrongPayload: G.Type<typeof tagged> = { kind: "number", value: "x" }
-void [taggedValue, wrongPayload]
 
 const wordGrammar = G.regex(/[a-z]+/, "word")
 // @ts-expect-error Grammar is invariant because printing consumes its value
@@ -164,16 +141,8 @@ void wordGrammar.node
 const reservedHeader = G.literal("h").pipe(G.as({ then: "a" as const }))
 G.gen(function*() {
   const value = yield* reservedHeader
-  const body = yield* G.match(value.then, [["a", G.integer]] as const)
+  const body = yield* G.match(value.then, { a: G.integer })
   return { value, body }
-})
-
-const mixedKind = G.choice([G.literal("n").pipe(G.as(1)), G.literal("s").pipe(G.as("1"))])
-G.gen(function*() {
-  const kind = yield* mixedKind
-  // @ts-expect-error match must cover every selector literal
-  const value = yield* G.match(kind, [[1, G.integer]] as const)
-  return { kind, value }
 })
 
 void [
@@ -193,47 +162,18 @@ void [
   widenedGrammar,
 ]
 
-const plainTagged = G.regex(/a/, "a").pipe(
-  G.transform({
-    to: Schema.Struct({ kind: Schema.Literal("plain"), v: Schema.String }),
-    decode: (v) => ({ kind: "plain" as const, v }),
-    encode: (x) => x.v,
-  }),
-)
-const untagged = G.regex(/b/, "b").pipe(
-  G.transform({ to: Schema.Struct({ v: Schema.String }), decode: (v) => ({ v }), encode: (x) => x.v }),
-)
-const misTagged = G.regex(/c/, "c").pipe(
-  G.transform({
-    to: Schema.Struct({ kind: Schema.Literal("other"), v: Schema.String }),
-    decode: (v) => ({ kind: "other" as const, v }),
-    encode: (x) => x.v,
-  }),
-)
-G.dispatch("kind", [["plain", plainTagged]] as const)
-G.dispatch(
-  "kind",
-  [
-    ["plain", plainTagged],
-    // @ts-expect-error case "b" has no kind field
-    ["b", untagged],
-  ] as const,
-)
-G.dispatch(
-  "kind",
-  [
-    ["plain", plainTagged],
-    // @ts-expect-error case "c" has kind "other", not "c"
-    ["c", misTagged],
-  ] as const,
-)
-const onGrammar = G.dispatch("kind", [["plain", plainTagged]] as const)
-const onValue: G.Type<typeof onGrammar> = {
-  kind: "plain",
-  v: "a",
-}
-// @ts-expect-error the value must carry the case's tag
-const onBad: G.Type<typeof onGrammar> = { kind: "other", v: "a" }
+const plainTagged = G.gen(function*() {
+  const v = yield* G.regex(/a/, "a")
+  return { kind: "plain" as const, v }
+})
+const otherTagged = G.gen(function*() {
+  const v = yield* G.regex(/b/, "b")
+  return { kind: "other" as const, v }
+})
+const onGrammar = G.choice([plainTagged, otherTagged])
+const onValue: G.Type<typeof onGrammar> = { kind: "plain", v: "a" }
+// @ts-expect-error the value must be one of the branch values
+const onBad: G.Type<typeof onGrammar> = { kind: "third", v: "a" }
 void onBad
 void onValue
 

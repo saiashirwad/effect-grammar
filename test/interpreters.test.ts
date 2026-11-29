@@ -32,10 +32,7 @@ const matchGrammar = G.gen(function*() {
   const kind = yield* G.choice([G.literal("n").pipe(G.as("n" as const)), G.literal("s").pipe(G.as("s" as const))])
   const value = yield* G.match(
     kind,
-    [
-      ["n", G.integer],
-      ["s", word],
-    ] as const,
+    { n: G.integer, s: word },
   )
   return { kind, value }
 })

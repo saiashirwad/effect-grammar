@@ -356,10 +356,7 @@ describe("match", () => {
     const kind = yield* kindOf
     const value = yield* G.match(
       kind,
-      [
-        ["num", G.integer],
-        ["word", word],
-      ] as const,
+      { num: G.integer, word: word },
     )
     return { kind, value }
   })
@@ -385,10 +382,7 @@ describe("match", () => {
         yield* G.literal(":")
         const body = yield* G.match(
           h.kind,
-          [
-            ["text", G.take(h.size)],
-            ["bin", G.regex(/[01]/, "bit").pipe(G.repeat(h.size))],
-          ] as const,
+          { text: G.take(h.size), bin: G.regex(/[01]/, "bit").pipe(G.repeat(h.size)) },
         )
         return { h, body }
       })
@@ -403,7 +397,7 @@ describe("match", () => {
         // SAFETY: parsed text can hold any word; the type only records the cases we branch on.
         const kind = (yield* word) as Grammar.Ref<"num">
         yield* G.literal(":")
-        const value = yield* G.match(kind, [["num", G.integer]] as const)
+        const value = yield* G.match(kind, { num: G.integer })
         return { kind, value }
       })
       assert.deepEqual(parseFail(g, "str:1").expected, ["a match case for \"str\""])

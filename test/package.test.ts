@@ -93,7 +93,7 @@ describe("packaged exports", () => {
           "if (typeof root.codec !== 'function') throw new Error('missing root codec')",
           "if ('decodeTo' in root) throw new Error('obsolete root export')",
           "if ('Binary' in testing) throw new Error('obsolete testing.Binary')",
-          "for (const name of ['parse', 'print', 'printUnchecked', 'codec', 'lengthPrefixed']) {",
+          "for (const name of ['parse', 'print', 'codec', 'lengthPrefixed']) {",
           "  if (name in binary) throw new Error('obsolete Binary.' + name)",
           "}",
           "for (const subpath of ['Text', 'Schema']) {",

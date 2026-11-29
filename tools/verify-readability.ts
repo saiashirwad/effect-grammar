@@ -29,7 +29,7 @@ interface Runners<Input, D extends "text" | "bytes"> {
 const rootByteRunners = (grammar: Modules["grammar"]): Runners<Uint8Array, "bytes"> => ({
   parse: (bytesGrammar, input) => grammar.parse(bytesGrammar, input),
   print: (bytesGrammar, value) => grammar.print(bytesGrammar, value),
-  printUnchecked: (bytesGrammar, value) => grammar.printUnchecked(bytesGrammar, value),
+  printUnchecked: (bytesGrammar, value) => grammar.print(bytesGrammar, value, { verify: false }),
 })
 
 const baseline = process.argv[2]
@@ -133,7 +133,12 @@ const exercise = ({ grammar: G, binary: B, adapter, json }: Modules, before: boo
     grammar: Grammar<A>,
     inputs: ReadonlyArray<string>,
     values: ReadonlyArray<NoInfer<A>>,
-  ) => check(name, grammar, inputs, values, G)
+  ) =>
+    check(name, grammar, inputs, values, {
+      parse: G.parse,
+      print: G.print,
+      printUnchecked: (textGrammar, value) => G.print(textGrammar, value, { verify: false }),
+    })
   const byteRunners: Runners<Uint8Array, "bytes"> = B.parse === undefined
     // SAFETY: the root runners accept bytes for a bytes grammar.
     ? rootByteRunners(G)
@@ -176,9 +181,9 @@ const exercise = ({ grammar: G, binary: B, adapter, json }: Modules, before: boo
     "abc",
     "\"abc\"",
   ], [123, "123", "abc"])
-  const dispatch = G.dispatch("kind", [
-    ["n", G.struct({ kind: G.literal("n").pipe(G.as("n" as const)), value: G.integer })],
-    ["s", G.struct({ kind: G.literal("s").pipe(G.as("s" as const)), value: word })],
+  const dispatch = G.choice([
+    G.struct({ kind: G.literal("n").pipe(G.as("n" as const)), value: G.integer }),
+    G.struct({ kind: G.literal("s").pipe(G.as("s" as const)), value: word }),
   ])
   text("dispatch", dispatch, ["n3", "sab", "x"], [
     { kind: "n", value: 3 },
@@ -219,7 +224,7 @@ const exercise = ({ grammar: G, binary: B, adapter, json }: Modules, before: boo
   })
   record(
     "getter order",
-    G.printUnchecked(returnOrder, {
+    G.print(returnOrder, {
       get second() {
         reads.push("second")
         return 2
@@ -228,13 +233,13 @@ const exercise = ({ grammar: G, binary: B, adapter, json }: Modules, before: boo
         reads.push("first")
         return 1
       },
-    }),
+    }, { verify: false }),
   )
   records.push(["reads", reads])
   const stopped: Array<string> = []
   record(
     "getter failure",
-    G.printUnchecked(returnOrder, {
+    G.print(returnOrder, {
       get second(): number {
         stopped.push("second")
         throw new Error("stop")
@@ -243,7 +248,7 @@ const exercise = ({ grammar: G, binary: B, adapter, json }: Modules, before: boo
         stopped.push("first")
         return 1
       },
-    }),
+    }, { verify: false }),
   )
   records.push(["stopped reads", stopped])
   return records

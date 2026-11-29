@@ -21,7 +21,7 @@ G.parse(B.uint8, "1")
 
 const printedText: Result.Result<string, G.PrintError> = G.print(G.integer, 1)
 const printedBytes: Result.Result<Uint8Array, G.PrintError> = G.print(B.uint8, 1)
-const uncheckedBytes: Result.Result<Uint8Array, G.PrintError> = G.printUnchecked(B.uint8, 1)
+const uncheckedBytes: Result.Result<Uint8Array, G.PrintError> = G.print(B.uint8, 1, { verify: false })
 const bytesCodecEncoded: Equals<(typeof bytesCodec)["Encoded"], Uint8Array> = true
 const bytesCodec = G.codec(B.uint8, Schema.Finite)
 void [printedText, printedBytes, uncheckedBytes, bytesCodecEncoded]
@@ -81,7 +81,7 @@ G.parse(mixedProduct, input)
 // @ts-expect-error nested mixed products cannot run as text
 G.parse(mixedProduct, "")
 
-const mixedChoice = G.choice([B.uint8, G.integer], { print: "roundTrip" })
+const mixedChoice = G.choice([B.uint8, G.integer], { backtrack: "roundTrip" })
 // @ts-expect-error contextual runner inference cannot erase a mixed branch domain
 G.parse(G.choice([B.uint8, G.integer]), input)
 // @ts-expect-error contextual codec inference cannot erase a mixed branch domain
@@ -95,38 +95,27 @@ G.codec(mixedChoice, Schema.Finite)
 // @ts-expect-error mixed codec input is rejected too
 G.codec(mixedChoice, Schema.Finite)
 
-const binaryChoice = G.taggedChoice("kind", [
-  ["byte", B.uint8],
-  ["word", B.uint16],
+const binaryTagged = G.choice([
+  G.struct({ kind: B.literal(1).pipe(G.as("byte")), n: B.uint8 }),
+  G.struct({ kind: B.literal(2).pipe(G.as("word")), n: B.uint16 }),
 ])
-G.parse(binaryChoice, input)
-const mixedTagged = G.taggedChoice("kind", [
-  ["byte", B.uint8],
-  ["text", G.integer],
+G.parse(binaryTagged, input)
+const mixedTagged = G.choice([
+  G.struct({ kind: B.literal(1).pipe(G.as("byte")), n: B.uint8 }),
+  G.struct({ kind: G.literal("t").pipe(G.as("text")), n: G.integer }),
 ])
-// @ts-expect-error taggedChoice preserves all branch domains
+// @ts-expect-error choice preserves all branch domains
 G.parse(mixedTagged, input)
-const binaryDispatch = G.dispatch("kind", [["byte", G.struct({ kind: B.literal(1).pipe(G.as("byte")), n: B.uint8 })]])
-G.parse(binaryDispatch, input)
-const mixedDispatch = G.dispatch("kind", [
-  ["byte", G.struct({ kind: B.literal(1).pipe(G.as("byte")), n: B.uint8 })],
-  ["text", G.struct({ kind: G.literal("t").pipe(G.as("text")), n: G.integer })],
-])
-// @ts-expect-error dispatch preserves all branch domains
-G.parse(mixedDispatch, input)
 
 const matched = G.gen(function*() {
   const kind = yield* B.uint8.pipe(G.filter((n): n is 1 | 2 => n === 1 || n === 2, "kind"))
-  const value = yield* G.match(kind, [
-    [1, B.uint8],
-    [2, B.uint16],
-  ])
+  const value = yield* G.match(kind, { 1: B.uint8, 2: B.uint16 })
   return { kind, value }
 })
 G.parse(matched, input)
 const mixedMatch = G.gen(function*() {
   const kind = yield* B.literal(1).pipe(G.as(1))
-  const value = yield* G.match(kind, [[1, G.integer]])
+  const value = yield* G.match(kind, { 1: G.integer })
   return { kind, value }
 })
 // @ts-expect-error match branches contribute their domain to gen

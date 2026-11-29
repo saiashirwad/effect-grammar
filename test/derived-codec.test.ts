@@ -68,7 +68,7 @@ describe("codec(grammar) structure", () => {
       }])
     }))
 
-  it.effect("derives choices, dispatch, tagged choices, and defaults", () =>
+  it.effect("derives choices, tagged choices, and defaults", () =>
     Effect.gen(function*() {
       const value = G.codec(G.choice([G.integer, G.regex(/[a-z]+/, "word")]))
       assert.equal(yield* Schema.encodeUnknownEffect(value)("abc"), "abc")
@@ -81,13 +81,22 @@ describe("codec(grammar) structure", () => {
       const word = G.regex(/[a-z]+/)
       const plain = G.struct({ kind: G.as(G.empty, "plain"), value: word })
       const hashed = G.struct({ kind: G.as(G.literal("#"), "hashed"), value: word })
-      const dispatched = G.codec(G.dispatch("kind", [["plain", plain], ["hashed", hashed]] as const))
+      const dispatched = G.codec(G.choice([plain, hashed]))
       assert.deepEqual(yield* Schema.decodeEffect(dispatched)("#abc"), { kind: "hashed", value: "abc" })
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(dispatched)({ kind: "hashed", value: "a1" })), [
         { path: ["value"], message: "Expected /[a-z]+/" },
       ])
 
-      const tagged = G.codec(G.taggedChoice("kind", [["n", G.integer], ["w", word]] as const))
+      const tagged = G.codec(G.choice([
+        G.gen(function*() {
+          const value = yield* G.integer
+          return { kind: "n" as const, value }
+        }),
+        G.gen(function*() {
+          const value = yield* word
+          return { kind: "w" as const, value }
+        }),
+      ]))
       assert.deepEqual(yield* Schema.decodeEffect(tagged)("abc"), { kind: "w", value: "abc" })
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(tagged)({ kind: "n", value: "abc" })), [
         { path: ["value"], message: "Expected number" },
@@ -211,11 +220,11 @@ describe("codec(grammar) structure", () => {
       )
     }))
 
-  it.effect("derives dispatch checks on suspended branches", () =>
+  it.effect("derives tag checks on suspended branches", () =>
     Effect.gen(function*() {
       const plain = G.suspend(() => G.struct({ kind: G.empty.pipe(G.as("plain")), value: G.integer }))
       const hashed = G.suspend(() => G.struct({ kind: G.literal("#").pipe(G.as("hashed")), value: G.integer }))
-      const codec = G.codec(G.dispatch("kind", [["plain", plain], ["hashed", hashed]] as const))
+      const codec = G.codec(G.choice([plain, hashed], { by: "kind" }))
       assert.deepEqual(yield* Schema.decodeEffect(codec)("#1"), { kind: "hashed", value: 1 })
       assert.equal(yield* Schema.encodeEffect(codec)({ kind: "plain", value: 2 }), "2")
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(codec)({ kind: "hashed", value: 1.5 })), [{
@@ -409,7 +418,7 @@ describe("codec(grammar) dependencies", () => {
 
       const kinded = G.codec(G.gen(function*() {
         const kind = yield* G.literals("n", "s").pipe(G.suffix(":"))
-        const body = yield* G.match(kind, [["n", G.integer], ["s", G.regex(/[a-z]+/)]] as const)
+        const body = yield* G.match(kind, { n: G.integer, s: G.regex(/[a-z]+/) })
         return { kind, body }
       }))
       assert.equal(yield* Schema.encodeUnknownEffect(kinded)({ kind: "s", body: "abc" }), "s:abc")

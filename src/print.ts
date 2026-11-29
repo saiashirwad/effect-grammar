@@ -89,7 +89,7 @@ const printItems = (
 
 const printTagged = (
   options: ReadonlyArray<AnyGrammar>,
-  { tag, keys }: Extract<ChoicePrint, { readonly _tag: "Tag" }>,
+  { tag, keys: branchKeys }: Extract<ChoicePrint, { readonly _tag: "Tag" }>,
   value: Value,
   env: Frame | undefined,
   state: State,
@@ -105,6 +105,7 @@ const printTagged = (
   if (key.success === Unbound) {
     return fail({ _tag: "TypeMismatch", expected: `an object with a ${tag} field`, actual: value })
   }
+  const keys = branchKeys()
   const index = keys.findIndex((candidate) => Object.is(candidate, key.success))
   if (index === -1) return invalid(`${tag} to be one of ${keys.map((key) => preview(key)).join(", ")}`, key.success)
   return printGrammar(options[index]!, value, env, state)
@@ -264,25 +265,22 @@ export type OutputOf<D extends Domain> =
   : [D] extends ["bytes"] ? Uint8Array
   : string
 
-const printUncheckedDomain = <A, D extends Domain>(
-  grammar: Grammar<A, D>,
-  value: A,
-  domain: Domain,
-): Result.Result<string, PrintError> =>
-  Result.mapError(
-    printGrammar(grammar, value, undefined, { domain, activeFor: new Map() }),
-    (issue) => new PrintError({ issue }),
-  )
-
 const printDomain = <A, D extends Domain>(
   grammar: Grammar<A, D>,
   value: A,
   domain: Domain,
-): Result.Result<string, PrintError> =>
-  Result.flatMap(printUncheckedDomain(grammar, value, domain), (printed) => {
-    const issue = roundTripIssue(grammar, value, printed, undefined, domain)
-    return issue === undefined ? Result.succeed(printed) : Result.fail(new PrintError({ issue }))
+  verify: boolean,
+): Result.Result<string, PrintError> => {
+  const printed = Result.mapError(
+    printGrammar(grammar, value, undefined, { domain, activeFor: new Map() }),
+    (issue) => new PrintError({ issue }),
+  )
+  if (!verify) return printed
+  return Result.flatMap(printed, (text) => {
+    const issue = roundTripIssue(grammar, value, text, undefined, domain)
+    return issue === undefined ? Result.succeed(text) : Result.fail(new PrintError({ issue }))
   })
+}
 
 const toOutput = <D extends Domain>(
   domain: Domain,
@@ -297,19 +295,20 @@ const toOutput = <D extends Domain>(
       )
       : Result.succeed(fromByteString(binary)))) as Result.Result<OutputOf<D>, PrintError>
 
-/** Prints text or bytes, then checks that the output parses back to the value. A neutral grammar prints text. */
+export interface PrintOptions {
+  /** Checks that the output parses back to the value. Defaults to true; false skips that pass. */
+  readonly verify?: boolean | undefined
+}
+
+/**
+ * Prints text or bytes, then checks that the output parses back to the value unless
+ * `verify: false`. A neutral grammar prints text.
+ */
 export const print = <A, D extends Domain>(
   grammar: Grammar<A, D> & Unmixed<D>,
   value: A,
+  options?: PrintOptions,
 ): Result.Result<OutputOf<D>, PrintError> => {
   const domain = domainOf(grammar) ?? "text"
-  return toOutput(domain, value, printDomain(grammar, value, domain))
-}
-
-export const printUnchecked = <A, D extends Domain>(
-  grammar: Grammar<A, D> & Unmixed<D>,
-  value: A,
-): Result.Result<OutputOf<D>, PrintError> => {
-  const domain = domainOf(grammar) ?? "text"
-  return toOutput(domain, value, printUncheckedDomain(grammar, value, domain))
+  return toOutput(domain, value, printDomain(grammar, value, domain, options?.verify ?? true))
 }

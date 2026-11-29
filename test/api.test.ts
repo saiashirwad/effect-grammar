@@ -63,13 +63,16 @@ describe("product and conditional APIs", () => {
 
   it.effect("represents branch choice with a semantic tag", () =>
     Effect.sync(() => {
-      const grammar = Grammar.taggedChoice(
-        "kind",
-        [
-          ["number", Grammar.integer],
-          ["word", word],
-        ] as const,
-      )
+      const grammar = Grammar.choice([
+        Grammar.gen(function*() {
+          const value = yield* Grammar.integer
+          return { kind: "number" as const, value }
+        }),
+        Grammar.gen(function*() {
+          const value = yield* word
+          return { kind: "word" as const, value }
+        }),
+      ])
 
       assert.deepEqual(parseOk(grammar, "12"), { kind: "number", value: 12 })
       assert.deepEqual(parseOk(grammar, "name"), { kind: "word", value: "name" })

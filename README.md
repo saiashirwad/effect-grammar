@@ -184,7 +184,8 @@ Other ways to use dependent values:
   item. It nests: `header.layout.size`. Fields named like `Object.prototype`
   members, such as `constructor`, are not reachable, and a `Ref` to a union that
   includes a primitive or `undefined` has no fields.
-- `G.match(ref, entries)` chooses grammar branches based on a `Ref`.
+- `G.match(ref, { key: grammar, ... })` chooses grammar branches based on a
+  string or number `Ref`.
 - `G.countPrefixed` derives array item counts.
 - `G.repeat(item, count)` accepts a number or a `Ref<number>`.
 
@@ -234,16 +235,16 @@ and works in both domains.
 
 ## Useful combinators
 
-| Operation      | Text                                       | Bytes                                    |
-| -------------- | ------------------------------------------ | ---------------------------------------- |
-| Structure      | `G.struct`, `G.tuple`, `G.gen`             | Shared `G` combinators                   |
-| Alternation    | `G.choice`, `G.taggedChoice`, `G.optional` | Shared `G` combinators                   |
-| Repetition     | `G.many`, `G.sepBy`, `G.repeat`            | Shared `G` combinators                   |
-| Fixed syntax   | `G.literal("x")`                           | `Binary.literal(0x78)`                   |
-| Payload size   | `G.take(size)`                             | `Binary.bytes(size)`                     |
-| Payload prefix | `G.lengthPrefixed(length)`                 | `G.lengthPrefixed(length)`               |
-| Count prefix   | `G.countPrefixed(count)`                   | Shared `G.countPrefixed`                 |
-| Runners        | `G.parse`, `G.print`, `G.printUnchecked`   | `G.parse`, `G.print`, `G.printUnchecked` |
+| Operation      | Text                            | Bytes                      |
+| -------------- | ------------------------------- | -------------------------- |
+| Structure      | `G.struct`, `G.tuple`, `G.gen`  | Shared `G` combinators     |
+| Alternation    | `G.choice`, `G.optional`        | Shared `G` combinators     |
+| Repetition     | `G.many`, `G.sepBy`, `G.repeat` | Shared `G` combinators     |
+| Fixed syntax   | `G.literal("x")`                | `Binary.literal(0x78)`     |
+| Payload size   | `G.take(size)`                  | `Binary.bytes(size)`       |
+| Payload prefix | `G.lengthPrefixed(length)`      | `G.lengthPrefixed(length)` |
+| Count prefix   | `G.countPrefixed(count)`        | Shared `G.countPrefixed`   |
+| Runners        | `G.parse`, `G.print`            | `G.parse`, `G.print`       |
 
 ## Checked printing
 
@@ -266,20 +267,30 @@ values.
 ### Skipping the final check
 
 Because it parses the output again, checked printing costs an extra pass.
-`G.printUnchecked` skips this final whole-grammar verification but still
-enforces local constraints like regular expressions, lengths, and filters.
+`G.print(grammar, value, { verify: false })` skips this final whole-grammar
+verification but still enforces local constraints like regular expressions,
+lengths, and filters. `G.codec(grammar, { verify: false })` does the same when
+encoding.
 
-### Choice printing policies
+### How a choice prints
 
-`G.choice` has two print policies:
+`G.choice(branches, options?)` picks the branch to print in one of three ways:
 
-- **`"roundTrip"` (default):** reparses each printable candidate through the
-  choice and accepts one that returns an equal value. `G.printUnchecked` retains
-  this branch check.
-- **`"first"`:** takes the first branch that prints, without checking it through
-  the choice. Use `{ print: "first" }` when branches cannot overlap.
+- **By tag (O(1)):** when every branch returns a constant field under the same
+  key with distinct values (`kind: "closed" | "open" | "suffix"`), printing
+  reads that field and prints only the matching branch. Detection reads `gen`
+  and `struct` layouts, `as`, and wrappers that keep the value. Pass `{ by:
+  "kind" }` to name the field for branches behind `suspend` or `transform`;
+  `choice` throws if a branch's tag cannot be read.
+- **First (default otherwise):** takes the first branch that prints, without
+  re-parsing it.
+- **`{ backtrack: "roundTrip" }`:** reparses each printable candidate through
+  the choice and accepts one that returns an equal value. Use it for branches
+  that genuinely overlap. It costs a parse per choice node, so nested choices
+  print in quadratic time.
 
-`G.print` performs the final whole-grammar verification with either policy.
+`G.print` performs the final whole-grammar verification with every mode, so a
+value printed through the wrong branch is rejected rather than returned.
 
 ## Schema codecs
 
@@ -295,8 +306,8 @@ Use `Schema.toType(codec)` to get only the value schema.
 
 ### What derives automatically
 
-- **Structure:** products, `gen` layouts, constants, choices, `dispatch`,
-  optional fields, and recursion.
+- **Structure:** products, `gen` layouts, constants, choices, optional fields,
+  and recursion.
 - **Constraints:** repetition bounds, labels, filters, full-match `regex`, and
   lengths for `take` and `Binary.bytes`.
 - **Built-in values:** `integer`, binary integer ranges, floats, `bits`,
@@ -359,7 +370,7 @@ characters` at `["payload"]`.
 Dependencies on references from an enclosing `gen` are **not part of the
 schema** when those references cross into:
 
-- A `choice`, `dispatch`, or `match` branch.
+- A `choice` or `match` branch.
 - An `optional` or repeated item.
 - A transform or suspension.
 
@@ -437,8 +448,8 @@ Testing.assertParsePrintCanonical(G.integer, "007")
 - The helpers work on text and bytes grammars. A bytes grammar takes and returns
   `Uint8Array`.
 
-These helpers use `printUnchecked` so failures provide targeted messages instead
-of failing at the printer's final check.
+These helpers print with `{ verify: false }` so failures provide targeted
+messages instead of failing at the printer's final check.
 
 ### Diagnostics
 
@@ -462,7 +473,7 @@ An empty issues list does not prove all inputs parse or all values print.
 ## Exports
 
 - `effect-grammar` – Combinators, text terminals, domain-polymorphic `parse`,
-  `print`, `printUnchecked`, `codec`, `lengthPrefixed`, `diagnose`.
+  `print`, `codec`, `lengthPrefixed`, `diagnose`.
 - `effect-grammar/Binary` – Byte terminals, integer and bit schemas, and text
   encodings.
 - `effect-grammar/testing` – Round-trip law assertions and properties for text

@@ -47,7 +47,7 @@ describe("operational exceptions", () => {
       }
     }))
 
-  it.effect("retains dispatch hasOwn trap paths and stops before later items", () =>
+  it.effect("retains tag hasOwn trap paths and stops before later items", () =>
     Effect.sync(() => {
       const value = new Proxy(
         { kind: "x" as const },
@@ -57,7 +57,7 @@ describe("operational exceptions", () => {
           },
         },
       )
-      const item = G.dispatch("kind", [["x", G.literal("x").pipe(G.as({ kind: "x" as const }))]])
+      const item = G.choice([G.struct({ kind: G.literal("x").pipe(G.as("x" as const)) })], { by: "kind" })
       let later = 0
       const items = [
         value,
@@ -167,13 +167,13 @@ describe("operational exceptions", () => {
           encode: () => undefined,
         }),
       )
-      assert.equal(Result.getOrThrow(G.printUnchecked(grammar, new ThrowingEquality())), "x")
+      assert.equal(Result.getOrThrow(G.print(grammar, new ThrowingEquality(), { verify: false })), "x")
       for (const wrapped of wrappers(grammar)) {
         assert.match(printFail(wrapped, new ThrowingEquality()).message, /round-trip equality: equality failed/)
       }
-      const local = G.choice([grammar], { print: "roundTrip" })
-      for (const print of [G.print, G.printUnchecked]) {
-        const result = print(local, new ThrowingEquality())
+      const local = G.choice([grammar], { backtrack: "roundTrip" })
+      for (const verify of [true, false]) {
+        const result = G.print(local, new ThrowingEquality(), { verify })
         assert.ok(Result.isFailure(result))
         assert.equal(result.failure.issue._tag, "NoAlternative")
         assert.match(result.failure.message, /equality failed/)
@@ -188,7 +188,7 @@ describe("operational exceptions", () => {
           encode: () => undefined,
         }),
       )
-      assert.equal(Result.getOrThrow(G.print(G.choice([grammar, fallback], { print: "roundTrip" }), value)), "y")
+      assert.equal(Result.getOrThrow(G.print(G.choice([grammar, fallback], { backtrack: "roundTrip" }), value)), "y")
     }))
 
   it.effect("maps inspection paths to Schema pointers", () =>
@@ -304,7 +304,7 @@ describe("binary operational diagnostics", () => {
       }
       assert.match(printed.failure.message, /prints as <0a>.*byte 1:/)
       assert.doesNotMatch(printed.failure.message, /line|column|\\n/)
-      const local = G.printUnchecked(G.choice([grammar], { print: "roundTrip" }), 10)
+      const local = G.print(G.choice([grammar], { backtrack: "roundTrip" }), 10, { verify: false })
       assert.ok(Result.isFailure(local))
       assert.match(local.failure.message, /prints as <0a>.*byte 1:/)
       const lossy = B.uint8.pipe(
@@ -337,12 +337,12 @@ describe("binary operational diagnostics", () => {
             encode: (value: { kind: string; bytes: Uint8Array }) => value.bytes,
           }),
         )
-        const payload = yield* G.choice([plain, tagged], { print: "roundTrip" })
+        const payload = yield* G.choice([plain, tagged], { backtrack: "roundTrip" })
         return { length, payload }
       })
       const value = { length: 2, payload: { kind: "tagged", bytes: Uint8Array.of(65, 66) } }
-      for (const print of [G.print, G.printUnchecked]) {
-        assert.deepEqual(Result.getOrThrow(print(grammar, value)), Uint8Array.of(2, 255, 65, 66))
+      for (const verify of [true, false]) {
+        assert.deepEqual(Result.getOrThrow(G.print(grammar, value, { verify })), Uint8Array.of(2, 255, 65, 66))
       }
     }))
 
@@ -351,7 +351,7 @@ describe("binary operational diagnostics", () => {
       const item = B.uint8.pipe(
         G.via(rejecting<number>({ decode: "a decoded value" })),
       )
-      const grammar = G.struct({ payload: G.choice([item], { print: "roundTrip" }) })
+      const grammar = G.struct({ payload: G.choice([item], { backtrack: "roundTrip" }) })
       const codec = G.codec(grammar, Schema.Unknown)
       const error = yield* Effect.flip(Schema.encodeEffect(codec)({ payload: 10 }))
       const message = SchemaIssue.makeFormatterDefault()(error.issue)
@@ -389,7 +389,7 @@ describe("binary operational diagnostics", () => {
       const equality = B.uint8.pipe(
         G.transform({ to: anything<ThrowingEquality>(), decode: () => new ThrowingEquality(), encode: () => 1 }),
       )
-      for (const grammar of [equality, G.choice([equality], { print: "roundTrip" })]) {
+      for (const grammar of [equality, G.choice([equality], { backtrack: "roundTrip" })]) {
         const printed = G.print(grammar, new ThrowingEquality())
         assert.ok(Result.isFailure(printed))
         assert.match(printed.failure.message, /equality failed/)

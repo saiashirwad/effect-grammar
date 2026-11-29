@@ -2,6 +2,7 @@ import { Function, Predicate, Result, Schema, SchemaIssue, SchemaParser } from "
 
 import {
   type AnyGrammar,
+  type ChoicePrint,
   type Domain,
   type DomainOf,
   type Expr,
@@ -9,15 +10,14 @@ import {
   isCount,
   isGrammar,
   make,
-  type MatchKey,
   nodeOf,
   type OutputSchema,
   type Ref,
   type ScopeId,
   type Type,
 } from "./core.ts"
-import { preview } from "./errors.ts"
 import { assertInScope, sequence } from "./internal/generator.ts"
+import { detectTag, forcedTag } from "./internal/tag.ts"
 
 export { derive, gen } from "./internal/generator.ts"
 
@@ -140,72 +140,50 @@ export const suffix: {
   ): Grammar<A, D | DelimiterDomain<Close>>
 } = Function.dual(2, (inner: Grammar<unknown, Domain>, close: Delimiter) => between(inner, empty, close))
 
-const assertUniqueKeys = (keys: ReadonlyArray<MatchKey>, where: string): void => {
-  const seen = new Set<MatchKey>()
-  for (const key of keys) {
-    if (seen.has(key)) throw new RangeError(`${where}: duplicate key ${preview(key)}`)
-    seen.add(key)
-  }
-}
-
 type Options = readonly [AnyGrammar, ...Array<AnyGrammar>]
 
 export interface ChoiceOptions {
   /**
-   * `"roundTrip"` (default) keeps a branch's output only if it reparses through the choice to an
-   * equal value. `"first"` keeps the first branch that prints; use it when branches cannot overlap.
+   * Names the field whose constant value tells the branches apart, for branches behind `suspend` or
+   * `transform` whose layout is not visible. Printing then picks the branch by that field. Without
+   * it, a field that every branch fixes to a distinct constant is detected on its own.
    */
-  readonly print?: "first" | "roundTrip"
+  readonly by?: string
+  /**
+   * `"roundTrip"` keeps a branch's output only if it reparses through the choice to an equal value.
+   * Use it for branches that overlap. By default printing takes the first branch that prints.
+   * Detecting a tag is skipped, unless `by` names one.
+   */
+  readonly backtrack?: "roundTrip"
 }
 
 export const choice = <const Grammars extends Options>(
-  options: Grammars,
-  policy?: ChoiceOptions,
-): Grammar<Type<Grammars[number]>, DomainOf<Grammars[number]>> =>
-  make({ _tag: "Choice", options, print: policy?.print === "first" ? { _tag: "First" } : { _tag: "RoundTrip" } })
-
-type Entries = ReadonlyArray<readonly [MatchKey, AnyGrammar]>
-
-type EntryOutput<E extends Entries> = Type<E[number][1]>
-
-const cases = (
-  entries: Entries,
-  where: string,
-): ReadonlyArray<{ readonly key: MatchKey; readonly grammar: AnyGrammar }> => {
-  if (entries.length === 0) throw new RangeError(`${where}: at least one case is required`)
-  assertUniqueKeys(
-    entries.map(([key]) => key),
-    where,
-  )
-  return entries.map(([key, grammar]) => ({ key, grammar }))
+  branches: Grammars,
+  options?: ChoiceOptions,
+): Grammar<Type<Grammars[number]>, DomainOf<Grammars[number]>> => {
+  const print = ((): ChoicePrint => {
+    if (options?.by !== undefined) return { _tag: "Tag", tag: options.by, keys: forcedTag(branches, options.by) }
+    if (options?.backtrack === "roundTrip") return { _tag: "RoundTrip" }
+    const detected = detectTag(branches)
+    return detected === undefined ? { _tag: "First" } : { _tag: "Tag", tag: detected.tag, keys: () => detected.keys }
+  })()
+  return make({ _tag: "Choice", options: branches, print })
 }
 
-type TaggedEntries<Tag extends string, E extends Entries> = {
-  readonly [I in keyof E]: E[I] extends readonly [infer K extends MatchKey, unknown]
-    ? Type<E[I][1]> extends Readonly<Record<Tag, K>> ? E[I]
-    : readonly [K, Grammar<Readonly<Record<Tag, K>>, Domain>]
-    : never
-}
+type MatchOutput<E extends Record<PropertyKey, AnyGrammar>> = Type<E[keyof E]>
 
-export const dispatch = <const Tag extends string, const E extends Entries>(
-  tag: Tag,
-  entries: E & TaggedEntries<Tag, E>,
-): Grammar<EntryOutput<E>, DomainOf<E[number][1]>> => {
-  const branches = cases(entries, "dispatch")
+export const match = <K extends string | number, const E extends { readonly [P in K]: AnyGrammar }>(
+  scrutinee: Ref<K>,
+  cases: E,
+): Grammar<MatchOutput<E>, DomainOf<E[keyof E]>> => {
+  const entries = Object.entries<AnyGrammar>(cases)
+  if (entries.length === 0) throw new RangeError("match: at least one case is required")
   return make({
-    _tag: "Choice",
-    options: branches.map(({ grammar }) => grammar),
-    print: { _tag: "Tag", tag, keys: branches.map(({ key }) => key) },
+    _tag: "Match",
+    scrutinee: assertInScope(scrutinee, "match"),
+    cases: entries.map(([key, grammar]) => ({ key, grammar })),
   })
 }
-
-type CompleteEntries<K extends MatchKey, E extends Entries> = Exclude<K, E[number][0]> extends never ? E : never
-
-export const match = <K extends MatchKey, const E extends ReadonlyArray<readonly [K, AnyGrammar]>>(
-  scrutinee: Ref<K>,
-  entries: CompleteEntries<K, E>,
-): Grammar<EntryOutput<E>, DomainOf<E[number][1]>> =>
-  make({ _tag: "Match", scrutinee: assertInScope(scrutinee, "match"), cases: cases(entries, "match") })
 
 export const optional = <A, D extends Domain>(inner: Grammar<A, D>): Grammar<A | undefined, D> =>
   make({ _tag: "Optional", inner })

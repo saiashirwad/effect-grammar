@@ -16,14 +16,14 @@ const record = G.gen(function*() {
 })
 
 describe("root runners on a bytes grammar", () => {
-  it.effect("parse, print, and printUnchecked take and return Uint8Array", () =>
+  it.effect("parse, print, and unverified print take and return Uint8Array", () =>
     Effect.sync(() => {
       const bytes = Uint8Array.of(0xca, 0x01, 0x02, 2, 0x68, 0x69)
       const parsed = Result.getOrThrow(G.parse(record, bytes))
       assert.equal(parsed.id, 0x0102)
       assert.deepEqual(parsed.name, Uint8Array.of(0x68, 0x69))
       assert.deepEqual(Result.getOrThrow(G.print(record, parsed)), bytes)
-      assert.deepEqual(Result.getOrThrow(G.printUnchecked(record, parsed)), bytes)
+      assert.deepEqual(Result.getOrThrow(G.print(record, parsed, { verify: false })), bytes)
     }))
 
   it.effect("parse rejects a mismatched input with a ParseError", () =>
@@ -69,7 +69,7 @@ describe("neutral grammars", () => {
   it.effect("print as text", () =>
     Effect.sync(() => {
       assert.equal(Result.getOrThrow(G.print(neutral, 1)), "")
-      assert.equal(Result.getOrThrow(G.printUnchecked(neutral, 1)), "")
+      assert.equal(Result.getOrThrow(G.print(neutral, 1, { verify: false })), "")
     }))
 
   it.effect("codec encodes to string", () =>

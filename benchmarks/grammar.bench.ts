@@ -51,8 +51,8 @@ const mediumJson: JsonValue = {
 
 function textFixture<A>(name: string, grammar: Grammar.Grammar<A>, input: string, value: A) {
   assert.deepEqual(Result.getOrThrow(Grammar.parse(grammar, input)), value)
-  for (const print of [Grammar.print, Grammar.printUnchecked]) {
-    const output = Result.getOrThrow(print(grammar, value))
+  for (const verify of [true, false]) {
+    const output = Result.getOrThrow(Grammar.print(grammar, value, { verify }))
     assert.equal(output, input)
     assert.deepEqual(Result.getOrThrow(Grammar.parse(grammar, output)), value)
   }
@@ -60,7 +60,7 @@ function textFixture<A>(name: string, grammar: Grammar.Grammar<A>, input: string
     name: `${name} (${Buffer.byteLength(input)} bytes)`,
     parse: () => Grammar.parse(grammar, input),
     print: () => Grammar.print(grammar, value),
-    printUnchecked: () => Grammar.printUnchecked(grammar, value),
+    printUnverified: () => Grammar.print(grammar, value, { verify: false }),
   }
 }
 
@@ -81,8 +81,8 @@ const packetValue = {
 }
 const packetInput = Uint8Array.from([0x45, 0x47, 0, 0, 0, 42, 4, 0, ...packetValue.payload])
 assert.deepEqual(Result.getOrThrow(Grammar.parse(packet, packetInput)), packetValue)
-for (const print of [Grammar.print, Grammar.printUnchecked]) {
-  const output = Result.getOrThrow(print(packet, packetValue))
+for (const verify of [true, false]) {
+  const output = Result.getOrThrow(Grammar.print(packet, packetValue, { verify }))
   assert.deepEqual(output, packetInput)
   assert.deepEqual(Result.getOrThrow(Grammar.parse(packet, output)), packetValue)
 }
@@ -93,7 +93,7 @@ const fixtures = [
     name: `binary packet (${packetInput.length} bytes)`,
     parse: () => Grammar.parse(packet, packetInput),
     print: () => Grammar.print(packet, packetValue),
-    printUnchecked: () => Grammar.printUnchecked(packet, packetValue),
+    printUnverified: () => Grammar.print(packet, packetValue, { verify: false }),
   },
 ]
 
@@ -103,7 +103,7 @@ describe("construction", () => {
   }, timing)
 })
 
-for (const operation of ["parse", "print", "printUnchecked"] as const) {
+for (const operation of ["parse", "print", "printUnverified"] as const) {
   describe(operation, () => {
     for (const fixture of fixtures) {
       bench(fixture.name, () => {

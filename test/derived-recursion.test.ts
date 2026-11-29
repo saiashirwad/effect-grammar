@@ -152,13 +152,16 @@ describe("derived schema recursion", () => {
         | { readonly kind: "int"; readonly value: number }
         | { readonly kind: "list"; readonly value: ReadonlyArray<Tagged> }
       const tagged: G.Grammar<Tagged> = G.suspend(() =>
-        G.taggedChoice(
-          "kind",
-          [
-            ["int", G.integer],
-            ["list", tagged.pipe(G.sepBy(","), G.between("[", "]"))],
-          ] as const,
-        )
+        G.choice([
+          G.gen(function*() {
+            const value = yield* G.integer
+            return { kind: "int" as const, value }
+          }),
+          G.gen(function*() {
+            const value = yield* tagged.pipe(G.sepBy(","), G.between("[", "]"))
+            return { kind: "list" as const, value }
+          }),
+        ])
       )
       const tags = G.codec(tagged)
       const value: Tagged = { kind: "list", value: [{ kind: "int", value: 2 }] }
@@ -171,7 +174,7 @@ describe("derived schema recursion", () => {
     Effect.gen(function*() {
       const codec = G.codec(G.gen(function*() {
         const kind = yield* G.literals("n", "s").pipe(G.suffix(":"))
-        const body = yield* G.match(kind, [["n", parenthesized()], ["s", G.regex(/[a-z]+/)]] as const)
+        const body = yield* G.match(kind, { n: parenthesized(), s: G.regex(/[a-z]+/) })
         yield* G.literal("/")
         const size = yield* G.integer.pipe(G.suffix(":"))
         const payload = yield* G.take(size)

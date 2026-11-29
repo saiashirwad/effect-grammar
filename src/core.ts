@@ -139,12 +139,16 @@ export const isCount = (value: Value): value is number =>
 export type MatchKey = string | number | boolean
 
 export interface Case {
-  readonly key: MatchKey
+  readonly key: string
   readonly grammar: AnyGrammar
 }
 
+/** Case keys are object keys, so a numeric selector is compared by its text. */
+export const matches = (key: string, selector: Value): boolean =>
+  Object.is(key, Predicate.isNumber(selector) ? String(selector) : selector)
+
 export const caseFor = (cases: ReadonlyArray<Case>, value: Value) =>
-  cases.find((matchCase) => Object.is(matchCase.key, value))
+  cases.find((matchCase) => matches(matchCase.key, value))
 
 export type OutputSchema = (derive: (grammar: AnyGrammar) => ValueNode) => ValueNode
 
@@ -164,14 +168,14 @@ export type ReturnLayout =
   | { readonly _tag: "Array"; readonly items: ReadonlyArray<ReturnLayout> }
 
 /**
- * How a choice picks the branch to print. `RoundTrip` keeps the first branch whose output reparses
- * to an equal value, `First` keeps the first branch that prints, and `Tag` picks the branch whose
- * key equals the value's `tag` field.
+ * How a choice picks the branch to print. `First` keeps the first branch that prints, `RoundTrip`
+ * keeps the first branch whose output reparses to an equal value, and `Tag` picks the branch whose
+ * key equals the value's `tag` field. The keys are read on first use, once suspensions can resolve.
  */
 export type ChoicePrint =
-  | { readonly _tag: "RoundTrip" }
   | { readonly _tag: "First" }
-  | { readonly _tag: "Tag"; readonly tag: string; readonly keys: ReadonlyArray<MatchKey> }
+  | { readonly _tag: "RoundTrip" }
+  | { readonly _tag: "Tag"; readonly tag: string; readonly keys: () => ReadonlyArray<MatchKey> }
 
 /** An exact, possibly dependent, item count, or a constant range. */
 export type RepeatBounds =

@@ -5,7 +5,6 @@ import {
   choice,
   countExpr,
   derive,
-  dispatch,
   empty,
   gen,
   literal,
@@ -17,60 +16,19 @@ import {
   transformNode,
   trivia,
 } from "./combinators.ts"
-import {
-  type AnyGrammar,
-  type Domain,
-  type DomainOf,
-  type Grammar,
-  make,
-  type MatchKey,
-  type Ref,
-  type Type,
-  type Value,
-} from "./core.ts"
+import { type AnyGrammar, type Domain, type Grammar, make, type Ref, type Value } from "./core.ts"
 import { constantSchema } from "./internal/derive.ts"
-import { sequence } from "./internal/generator.ts"
-
-type Entries = ReadonlyArray<readonly [MatchKey, AnyGrammar]>
-
-type TaggedValue<Tag extends string, E extends Entries> = {
-  readonly [I in keyof E]: E[I] extends readonly [infer K extends MatchKey, infer G]
-    ? Readonly<Record<Tag, K>> & { readonly value: Type<G> }
-    : never
-}[number]
-
-export function taggedChoice<const Tag extends string, const E extends Entries>(
-  tag: Tag extends "value" ? never : Tag,
-  entries: E,
-): Grammar<TaggedValue<Tag, E>, DomainOf<E[number][1]>>
-export function taggedChoice<Tag extends string>(tag: Tag, entries: Entries): AnyGrammar {
-  if (tag === "value") throw new RangeError("taggedChoice: tag name \"value\" is reserved")
-  type Branch = Readonly<Record<Tag, MatchKey>> & { readonly value: Value }
-  // Each branch is the layout { [tag]: key, value }, so printing checks the key and binds the value.
-  const branches = entries.map(([key, grammar]) => {
-    const branch = sequence<Branch, Domain>("taggedChoice", { _tag: "ScopeId" }, [grammar], {
-      _tag: "Object",
-      fields: [[tag, { _tag: "Const", value: key }], ["value", { _tag: "Slot", slot: 0 }]],
-    })
-    return [key, branch] as const
-  })
-  return dispatch(tag, branches)
-}
 
 export const literals = <const Values extends readonly [string, ...Array<string>]>(
   ...values: Values
 ): Grammar<Values[number]> => {
   const longestFirst = values.toSorted((left, right) => right.length - left.length)
   // SAFETY: `values` is non-empty, so the sorted branches are too.
-  // Each branch prints only its own constant, so a round-trip print check would be pure cost.
-  return choice(longestFirst.map((value) => as(literal(value), value)) as [Grammar<Values[number]>], {
-    print: "first",
-  })
+  return choice(longestFirst.map((value) => as(literal(value), value)) as [Grammar<Values[number]>])
 }
 
-// The branches print only true and only false respectively, so a round-trip print check would be pure cost.
 export const flag = <T extends Grammar<void, Domain> | string>(value: T) =>
-  choice([as(toGrammar(value), true), as(empty, false)], { print: "first" })
+  choice([as(toGrammar(value), true), as(empty, false)])
 
 const isDefined = Schema.makeFilter((input: Value) => input !== undefined, { expected: "a defined value" })
 

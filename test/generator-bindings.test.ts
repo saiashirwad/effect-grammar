@@ -26,7 +26,7 @@ describe("generator binding order", () => {
         return { b, nested: { a }, empty: [] }
       })
       assert.equal(
-        Result.getOrThrow(G.printUnchecked(grammar, {
+        Result.getOrThrow(G.print(grammar, {
           get b() {
             calls.push("read b")
             return 2
@@ -38,7 +38,7 @@ describe("generator binding order", () => {
             },
           },
           empty: [],
-        })),
+        }, { verify: false })),
         "1:2",
       )
       assert.deepEqual(calls, ["read b", "read a", "encode first"])
@@ -59,7 +59,7 @@ describe("generator binding order", () => {
         const second = yield* G.integer
         return { second, first }
       })
-      const printed = G.printUnchecked(grammar, {
+      const printed = G.print(grammar, {
         get second(): number {
           calls.push("read second")
           throw new Error("unreadable")
@@ -68,7 +68,7 @@ describe("generator binding order", () => {
           calls.push("read first")
           return 1
         },
-      })
+      }, { verify: false })
       assert.ok(Result.isFailure(printed))
       assert.match(printed.failure.message, /^\.second:/)
       assert.deepEqual(calls, ["read second"])
@@ -173,7 +173,7 @@ describe("generator scopes and return shapes", () => {
       const headerGrammar = G.literal("h").pipe(G.as({ then: "number" as const }))
       const grammar = G.gen(function*() {
         const header = yield* headerGrammar
-        const value = yield* G.match(header.then, [["number", G.integer]] as const)
+        const value = yield* G.match(header.then, { number: G.integer })
         return { header, value }
       })
 

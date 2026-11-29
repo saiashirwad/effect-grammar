@@ -26,7 +26,7 @@ const booleanAtom = Grammar.gen(function*() {
   const value = yield* Grammar.choice([
     Grammar.regex(/#(?:true|t)(?=[\s()"'`;,]|$)/, "boolean").pipe(Grammar.skip("#t"), Grammar.as(true)),
     Grammar.regex(/#(?:false|f)(?=[\s()"'`;,]|$)/, "boolean").pipe(Grammar.skip("#f"), Grammar.as(false)),
-  ], { print: "first" })
+  ])
   return { kind: "boolean" as const, value }
 })
 
@@ -36,18 +36,7 @@ const symbolAtom = Grammar.gen(function*() {
 })
 
 const expr: Grammar.Grammar<Expr> = Grammar.suspend(
-  () =>
-    Grammar.dispatch(
-      "kind",
-      [
-        ["quote", quoteExpr],
-        ["list", list],
-        ["number", numberAtom],
-        ["string", stringAtom],
-        ["boolean", booleanAtom],
-        ["symbol", symbolAtom],
-      ] as const,
-    ),
+  () => Grammar.choice([quoteExpr, list, numberAtom, stringAtom, booleanAtom, symbolAtom]),
   "expr",
 )
 

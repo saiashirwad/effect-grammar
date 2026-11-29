@@ -6,6 +6,7 @@ import {
   type Domain,
   type Expr,
   isCount,
+  matches,
   matchesWhole,
   type Node,
   nodeOf,
@@ -211,7 +212,8 @@ const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => 
     case "Choice": {
       const options = node.options.map((option, index) => derive(option, [...path, "options", index], state).output)
       if (node.print._tag !== "Tag") return independent(union(options))
-      const { tag, keys } = node.print
+      const { tag } = node.print
+      const keys = node.print.keys()
       // Tag printing picks a branch by its key, so each branch also checks that key.
       return independent(union(options.map((inner, index) => ({
         _tag: "Check",
@@ -241,7 +243,7 @@ const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => 
           expr: node.scrutinee,
           at: [],
           holds: (value, key, emit) => {
-            const matchCase = cases.find((candidate) => Object.is(candidate.key, key))
+            const matchCase = cases.find((candidate) => matches(candidate.key, key))
             if (matchCase === undefined) return `Expected a match case for ${preview(key)}`
             let is = guards.get(matchCase.output)
             if (is === undefined) {

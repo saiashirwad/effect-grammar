@@ -8,6 +8,8 @@ import { valueSchema } from "./derive.ts"
 
 export interface CodecOptions {
   readonly identifier?: string
+  /** Skips the whole-value round-trip check when encoding. Defaults to true. */
+  readonly verify?: boolean
 }
 
 const toSchemaIssue = (issue: PrintIssue): SchemaIssue.Issue =>
@@ -37,7 +39,7 @@ const adapt = <S extends Schema.Top, A extends S["Encoded"], D extends Domain>(
         ),
         encode: flow(
           // SAFETY: the target schema encodes to A.
-          (value) => print(grammar, value as A),
+          (value) => print(grammar, value as A, { verify: options?.verify }),
           Effect.fromResult,
           Effect.mapError(({ issue }) => toSchemaIssue(issue)),
         ),

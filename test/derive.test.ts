@@ -39,7 +39,7 @@ describe("ref property access", () => {
     Effect.sync(() => {
       const grammar = G.gen(function*() {
         const header = yield* G.literal("h").pipe(G.as({ then: "number" as const, toJSON: 1, length: 2 }))
-        const value = yield* G.match(header.then, [["number", G.integer]] as const)
+        const value = yield* G.match(header.then, { number: G.integer })
         const tail = yield* G.take(header.length)
         return { header, value, tail }
       })

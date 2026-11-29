@@ -149,27 +149,6 @@ describe("diagnose", () => {
       assert.equal(G.diagnose(G.choice([delayed!, delayed!])).length, 1)
     }))
 
-  it.effect("has nothing to report for duplicate match keys, which match rejects on construction", () =>
-    Effect.sync(() => {
-      const selector = G.choice([G.literal("a").pipe(G.as(1)), G.literal("b").pipe(G.as(2))])
-      assert.throws(
-        () =>
-          G.gen(function*() {
-            const kind = yield* selector
-            const value = yield* G.match(
-              kind,
-              [
-                [1, G.integer],
-                [1, G.integer],
-                [2, G.integer],
-              ] as const,
-            )
-            return { kind, value }
-          }),
-        /match: duplicate key 1/,
-      )
-    }))
-
   it.effect("rejects an omitted suspension at construction without resolving it", () =>
     Effect.sync(() => {
       let calls = 0
@@ -241,7 +220,7 @@ describe("diagnose", () => {
       const syntax = G.seq(
         G.optional(G.literal("a")),
         G.choice([G.literal("b"), word.pipe(G.skip("word"))]),
-        G.choice([G.literal("c"), G.empty], { print: "roundTrip" }),
+        G.choice([G.literal("c"), G.empty], { backtrack: "roundTrip" }),
         G.suspend(() => G.seq(G.literal("d"), G.trivia), { syntax: true }).pipe(
           G.between("[", "]"),
           G.label("syntax"),
@@ -250,7 +229,11 @@ describe("diagnose", () => {
       assert.deepEqual(G.diagnose(syntax), [])
 
       for (
-        const value of [G.optional(word), G.choice([G.empty, word]), G.choice([G.empty, word], { print: "roundTrip" })]
+        const value of [
+          G.optional(word),
+          G.choice([G.empty, word]),
+          G.choice([G.empty, word], { backtrack: "roundTrip" }),
+        ]
       ) {
         assert.throws(
           () =>
@@ -268,14 +251,8 @@ describe("diagnose", () => {
         () =>
           G.gen(function*() {
             const kind = yield* G.literals("a", "b")
-            yield* G.match(kind, [
-              ["a", G.literal("!")],
-              ["b", G.optional(word.pipe(G.skip("word")))],
-            ])
-            yield* G.match(kind, [
-              ["a", G.empty],
-              ["b", word],
-            ])
+            yield* G.match(kind, { a: G.literal("!"), b: G.optional(word.pipe(G.skip("word"))) })
+            yield* G.match(kind, { a: G.empty, b: word })
             return kind
           }),
         /gen: step 3 \(match\) is parsed but not returned/,
@@ -439,7 +416,7 @@ describe("diagnose", () => {
     Effect.sync(() => {
       const grammar = G.gen(function*() {
         const kind = yield* G.literal("a").pipe(G.as("a"))
-        const value = yield* G.match(kind, [["a", escaped.pipe(G.between("[", "]"))]])
+        const value = yield* G.match(kind, { a: escaped.pipe(G.between("[", "]")) })
         return { kind, value }
       })
       const issues = G.diagnose(grammar)
@@ -447,11 +424,11 @@ describe("diagnose", () => {
       assert.deepEqual(issues[0]!.path, ["steps", 1, "cases", 0, "grammar", "inner", "count"])
     }))
 
-  it.effect("reports dispatch branch paths as choice options", () =>
+  it.effect("reports tagged branch paths as choice options", () =>
     Effect.sync(() => {
-      const grammar = G.dispatch("kind", [
-        ["a", G.struct({ kind: G.literal("a").pipe(G.as("a" as const)), items: G.literal("").pipe(G.many()) })],
-      ])
+      const grammar = G.choice([
+        G.struct({ kind: G.literal("a").pipe(G.as("a" as const)), items: G.literal("").pipe(G.many()) }),
+      ], { by: "kind" })
       const issues = G.diagnose(grammar)
       assert.equal(issues.length, 1)
       assert.deepEqual(issues[0]!.path, ["options", 0, "steps", 1, "inner"])
@@ -497,7 +474,7 @@ describe("direct operations", () => {
         }),
       )
       const parsed = G.parse(transform, "x")
-      const printed = G.printUnchecked(transform, undefined)
+      const printed = G.print(transform, undefined, { verify: false })
       assert.equal(Result.isFailure(parsed), true)
       assert.equal(Result.isFailure(printed), true)
       if (Result.isFailure(parsed)) assert.match(parsed.failure.message, /choice: decode failed/)
@@ -505,13 +482,13 @@ describe("direct operations", () => {
       assert.equal(calls, 0)
     }))
 
-  it.effect("parse, print, and printUnchecked a sound grammar", () =>
+  it.effect("parse, print, and unverified print a sound grammar", () =>
     Effect.sync(() => {
       const g = G.struct({ host: word, port: G.integer.pipe(G.prefix(":")) })
       assert.deepEqual(G.diagnose(g), [])
       assert.deepEqual(Result.getOrThrow(G.parse(g, "h:80")), { host: "h", port: 80 })
       assert.equal(Result.getOrThrow(G.print(g, { host: "h", port: 80 })), "h:80")
-      assert.equal(Result.getOrThrow(G.printUnchecked(g, { host: "h", port: 80 })), "h:80")
+      assert.equal(Result.getOrThrow(G.print(g, { host: "h", port: 80 }, { verify: false })), "h:80")
     }))
 
   it.effect("reports the issues of an invalid grammar", () =>

@@ -30,18 +30,15 @@ const frame = G.gen(function*() {
   yield* G.literal("#")
   const body = yield* G.match(
     h.kind,
-    [
-      ["raw", G.take(h.size)],
-      [
-        "pair",
-        G.gen(function*() {
-          const name = yield* G.regex(/[a-z]+/, "name")
-          yield* G.literal("=")
-          const value = yield* G.take(h.size)
-          return { name, value }
-        }),
-      ],
-    ] as const,
+    {
+      raw: G.take(h.size),
+      pair: G.gen(function*() {
+        const name = yield* G.regex(/[a-z]+/, "name")
+        yield* G.literal("=")
+        const value = yield* G.take(h.size)
+        return { name, value }
+      }),
+    },
   )
   return { h, body }
 })

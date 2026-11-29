@@ -137,10 +137,10 @@ describe("bits", () => {
     Effect.sync(() => {
       const byte = Binary.bits({ a: 8 })
       const extra = { a: 1, extra: true }
-      const extraResult = G.printUnchecked(byte, extra)
+      const extraResult = G.print(byte, extra, { verify: false })
       assert.ok(Result.isFailure(extraResult))
       assert.match(extraResult.failure.message, /expected no excess property/)
-      const overflow = G.printUnchecked(byte, { a: 256 })
+      const overflow = G.print(byte, { a: 256 }, { verify: false })
       assert.ok(Result.isFailure(overflow))
       assert.match(overflow.failure.message, /expected a value between 0 and 255/)
     }))
@@ -169,7 +169,7 @@ describe("bytes / lengthPrefixed / literal", () => {
       const parsed = Result.getOrThrow(G.parse(grammar, input))
       assert.deepEqual(parsed, input)
       assert.deepEqual(Result.getOrThrow(G.print(grammar, parsed)), input)
-      assert.deepEqual(Result.getOrThrow(G.printUnchecked(grammar, input)), input)
+      assert.deepEqual(Result.getOrThrow(G.print(grammar, input, { verify: false })), input)
     }))
 
   it.effect("reads a bound run of bytes after a magic number", () =>
@@ -244,7 +244,7 @@ describe("printing policy", () => {
       const rounded = Binary.uint8.pipe(
         G.transform({ to: Schema.Finite, decode: (value) => value, encode: Math.floor }),
       )
-      assert.deepEqual(Array.from(Result.getOrThrow(G.printUnchecked(rounded, 1.5))), [1])
+      assert.deepEqual(Array.from(Result.getOrThrow(G.print(rounded, 1.5, { verify: false }))), [1])
       assert.equal(printFail(rounded, 1.5).issue._tag, "RoundTrip")
       assert.deepEqual(printOk(rounded, 1), [1])
       const error = yield* Effect.flip(Schema.encodeEffect(G.codec(rounded, Schema.Finite))(1.5))

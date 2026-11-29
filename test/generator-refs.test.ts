@@ -45,10 +45,7 @@ describe("opaque generator refs and return layouts", () => {
         const size = layout.size
         const body = yield* G.match(
           layout.kind,
-          [
-            ["text", G.take(size)],
-            ["bits", G.regex(/[01]/, "bit").pipe(G.repeat(size))],
-          ] as const,
+          { text: G.take(size), bits: G.regex(/[01]/, "bit").pipe(G.repeat(size)) },
         )
         return { packet: { header: h }, body }
       })
