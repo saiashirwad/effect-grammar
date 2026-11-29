@@ -104,6 +104,16 @@ const table = {
     text: "2:ab",
     value: { length: 2, payload: "ab" },
   }),
+  Derive: row({
+    grammar: G.gen(function*() {
+      const count = yield* G.integer.pipe(G.suffix(":"))
+      const letters = yield* G.regex(/[a-z]/, "ch").pipe(G.repeat(count))
+      yield* G.derive(count, letters, (all) => all.length)
+      return letters
+    }),
+    text: "2:ab",
+    value: ["a", "b"],
+  }),
 } satisfies Record<Node["_tag"], Checks>
 
 describe("interpreter table (parse / print / law per Node)", () => {

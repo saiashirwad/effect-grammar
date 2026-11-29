@@ -4,6 +4,7 @@ import {
   type AnyGrammar,
   type BoundExpr,
   type Denote,
+  type DeriveNode,
   type Domain,
   type DomainOf,
   type Expr,
@@ -13,13 +14,16 @@ import {
   make,
   type Node,
   nodeOf,
-  Ref,
+  type Ref,
+  RefBase,
   type ReturnLayout,
   type ScopeId,
+  type SequenceStep,
+  type SlotExpr,
   type Value,
   type ValuePath,
 } from "../core.ts"
-import { exceptionMessage, type PrintIssue } from "../errors.ts"
+import { exceptionMessage, preview, type PrintIssue } from "../errors.ts"
 import { describeStep } from "./describe.ts"
 import { atPath, catchResult, inspect } from "./runtime.ts"
 
@@ -40,7 +44,7 @@ const escaped = (): never => {
   )
 }
 
-class RefImpl<A> extends Ref<A> {
+class RefImpl<A> extends RefBase<A> {
   [Symbol.toPrimitive]() {
     return escaped()
   }
@@ -56,38 +60,51 @@ class RefImpl<A> extends Ref<A> {
 
 const refs = new WeakMap<object, RefEntry>()
 
-const refHandler: ProxyHandler<object> = {
-  get(target, key, receiver) {
-    // oxlint-disable-next-line anti-slop/no-reflect-get -- A proxy trap forwards the read unchanged.
-    if (Predicate.isSymbol(key) || key in target) return Reflect.get(target, key, receiver)
-    if (key === "then" || key === "toJSON") return undefined
-    throw new TypeError(
-      `a Grammar.Ref has no fields until parse or print time; use Grammar.get(ref, ${JSON.stringify(key)}) `
-        + "to depend on a field, or return the whole ref and use transform to reshape its value",
-    )
-  },
-  ownKeys() {
-    throw new TypeError(
-      "a Grammar.Ref cannot be spread or enumerated; return the whole ref and use transform to reshape its value",
-    )
-  },
+const noEnumeration = (): never => {
+  throw new TypeError(
+    "a Grammar.Ref cannot be spread or enumerated; return the whole ref and use transform to reshape its value",
+  )
 }
 
+/**
+ * A string key that is not inherited from Object.prototype reads a field, so `ref.size` is a ref to
+ * the `size` field. Symbol keys pass through, which keeps `yield*`, Equal, Hash and inspection working.
+ * While the gen is being built, `then` and `toJSON` are fields too: a non-callable one is ignored by
+ * promises and JSON. A finished ref reads them as undefined.
+ */
 const refFor = <A>(expr: BoundExpr, scope: Scope): Ref<A> => {
-  const ref = new Proxy<RefImpl<A>>(new RefImpl<A>(), refHandler)
-  refs.set(ref, { expr, scope })
-  return ref
+  // A ref reads every field of A as a ref, which the Projection type states, and no class can declare that.
+  const base: Ref<A> = Object.create(RefImpl.prototype)
+  const proxy = new Proxy<Ref<A>>(base, {
+    get(target, key, receiver) {
+      // oxlint-disable-next-line anti-slop/no-reflect-get -- A proxy trap forwards the read unchanged.
+      if (Predicate.isSymbol(key) || key in target) return Reflect.get(target, key, receiver)
+      if (!scope.open) {
+        // A finished ref must stay non-thenable and JSON-safe, so a stray await or stringify does not throw.
+        if (key === "then" || key === "toJSON") return undefined
+        throw new Error(
+          `field ${
+            JSON.stringify(key)
+          }: this ref is out of scope; a ref can only be used inside the gen that bound it, while that gen is being built`,
+        )
+      }
+      return refFor({ _tag: "Prop", object: expr, key }, scope)
+    },
+    ownKeys: noEnumeration,
+  })
+  refs.set(proxy, { expr, scope })
+  return proxy
 }
 
-const entryOf = (ref: Ref<Value>): RefEntry => {
+const entryOf = (ref: RefBase<Value>): RefEntry => {
   const entry = refs.get(ref)
   if (entry === undefined) throw new TypeError("expected a Grammar.Ref")
   return entry
 }
 
-const isRef = (value: Value): value is Ref<Value> => Predicate.isObject(value) && refs.has(value)
+const isRef = (value: Value): value is RefBase<Value> => Predicate.isObject(value) && refs.has(value)
 
-const entryInScope = (ref: Ref<Value>, where: string): RefEntry => {
+const entryInScope = (ref: RefBase<Value>, where: string): RefEntry => {
   const entry = entryOf(ref)
   if (!entry.scope.open) {
     throw new Error(
@@ -97,12 +114,24 @@ const entryInScope = (ref: Ref<Value>, where: string): RefEntry => {
   return entry
 }
 
-export const assertInScope = (ref: Ref<Value>, where: string): BoundExpr => entryInScope(ref, where).expr
+export const assertInScope = (ref: RefBase<Value>, where: string): BoundExpr => entryInScope(ref, where).expr
 
-export const get = <A, K extends keyof A>(ref: Ref<A>, key: K): Ref<A[K]> => {
-  const { expr, scope } = entryInScope(ref, "get")
-  return refFor({ _tag: "Prop", object: expr, key }, scope)
+/**
+ * Binds a wire-only field: the printer computes `target` as `compute(source)`, so a gen may leave
+ * `target` out of its return. Parsing checks the parsed target against the same computation with
+ * Equal.equals. `target` must be a whole step's ref and `source` a ref, or a projection of one,
+ * from the same gen.
+ */
+export const derive = <T, S>(target: Ref<T>, source: Ref<S>, compute: (source: S) => T): Grammar<void, never> => {
+  const { expr: targetExpr } = entryInScope(target, "derive")
+  const { expr: sourceExpr } = entryInScope(source, "derive")
+  if (targetExpr._tag !== "Ref") {
+    throw new Error("derive: the target must be the ref of a whole step, not one of its fields")
+  }
+  return make({ _tag: "Derive", target: targetExpr, source: sourceExpr, compute, field: "" })
 }
+
+const rootOf = (expr: BoundExpr): SlotExpr => (expr._tag === "Ref" ? expr : rootOf(expr.object))
 
 const omittedValue = (where: string, grammar: AnyGrammar, slot: number): Error => {
   const hint = nodeOf(grammar)._tag === "Suspend"
@@ -143,15 +172,41 @@ const compileSequence = (
     }
   }
   collect(output, [])
+
+  const derives: Array<DeriveNode> = []
+  const targets = new Set<number>()
+  const steps = grammars.map((grammar, slot): SequenceStep => {
+    const node = nodeOf(grammar)
+    if (node._tag !== "Derive") return { grammar, path: paths[slot] }
+    for (const expr of [node.target, node.source]) {
+      if (rootOf(expr).scope !== scope) {
+        throw new Error(`${where}: derive takes refs bound by the same gen that holds it`)
+      }
+    }
+    const { slot: target } = node.target
+    const field = describeStep(grammars[target]!, target)
+    if (isSyntax(grammars[target]!)) throw new Error(`${where}: derive target ${field} produces no value`)
+    if (targets.has(target)) throw new Error(`${where}: ${field} is derived twice`)
+    targets.add(target)
+    const named = { ...node, field }
+    derives.push(named)
+    return { grammar: make(named), path: undefined }
+  })
+  for (const { source, target, field } of derives) {
+    const { slot: root } = rootOf(source)
+    if (root === target.slot) throw new Error(`${where}: ${field} cannot be derived from itself`)
+    if (paths[root] === undefined && !targets.has(root)) {
+      throw new Error(
+        `${where}: ${field} is derived from ${
+          describeStep(grammars[root]!, root)
+        }, which the gen does not return, so printing could not read it`,
+      )
+    }
+  }
   for (const [slot, grammar] of grammars.entries()) {
-    if (paths[slot] === undefined && !isSyntax(grammar)) throw omittedValue(where, grammar, slot)
+    if (paths[slot] === undefined && !targets.has(slot) && !isSyntax(grammar)) throw omittedValue(where, grammar, slot)
   }
-  return {
-    _tag: "Sequence",
-    scope,
-    steps: grammars.map((grammar, slot) => ({ grammar, path: paths[slot] })),
-    output,
-  }
+  return { _tag: "Sequence", scope, steps, output, derived: derives }
 }
 
 export const sequence = <A, D extends Domain>(
@@ -394,4 +449,33 @@ const bindLayout = (layout: ReturnLayout, value: Value, env: Frame): Result.Resu
       return Result.void
     }
   }
+}
+
+/**
+ * Fills each derived target from its source before any step prints. A target the return also holds
+ * must already equal the derived value.
+ */
+export const settleDerived = (
+  node: Extract<Node, { readonly _tag: "Sequence" }>,
+  env: Frame,
+): Result.Result<void, PrintIssue> => {
+  for (const step of node.derived) {
+    const source = evaluate(step.source, env)
+    if (source === Unbound) return Result.fail({ _tag: "MissingBinding", binding: `the source of ${step.field}` })
+    const computed = step.compute(source)
+    const held = env.values[step.target.slot]
+    if (held !== Unbound && !Equal.equals(held, computed)) {
+      const path = node.steps[step.target.slot]!.path ?? []
+      const issue: PrintIssue = {
+        _tag: "InvalidValue",
+        expected: `${step.field} to equal its derived value ${preview(computed)}`,
+        actual: held,
+      }
+      return Result.fail(
+        path.reduceRight((inner, part): PrintIssue => ({ _tag: "AtPath", path: part, issue: inner }), issue),
+      )
+    }
+    env.values[step.target.slot] = computed
+  }
+  return Result.void
 }

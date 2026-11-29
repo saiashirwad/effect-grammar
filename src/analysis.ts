@@ -28,6 +28,7 @@ const children = (node: Exclude<Node, { readonly _tag: "Suspend" }>): ReadonlyAr
     case "Literal":
     case "Regex":
     case "Take":
+    case "Derive":
       return []
     case "Sequence":
       return node.steps.map(({ grammar }, index) => ({ path: ["steps", index], grammar }))
@@ -94,6 +95,8 @@ const constantRange = (bounds: RepeatBounds): readonly [number, number | undefin
 const matchesEmpty = (grammar: AnyGrammar, seen: Set<Node>, resolutions: Resolutions): EmptyMatch => {
   const node = nodeOf(grammar)
   switch (node._tag) {
+    case "Derive":
+      return "yes"
     case "Literal":
       return node.value === "" ? "yes" : "no"
     case "Regex":
@@ -226,6 +229,10 @@ const walk = (grammar: AnyGrammar, active: ScopePath, path: GrammarIssue["path"]
       break
     case "Take":
       checkRef(node.count, "count", "take")
+      break
+    case "Derive":
+      checkRef(node.target, "target", "derive")
+      checkRef(node.source, "source", "derive")
       break
   }
   const scopes = node._tag === "Sequence" ? [...active, node.scope] : active

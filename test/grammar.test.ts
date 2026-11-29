@@ -290,7 +290,7 @@ describe("gen", () => {
         () =>
           G.gen(function*() {
             const p = yield* pair
-            return G.get(p, "a")
+            return p.a
           }),
         /property ref; return the whole bound ref/,
       )
@@ -384,10 +384,10 @@ describe("match", () => {
         const h = yield* header
         yield* G.literal(":")
         const body = yield* G.match(
-          G.get(h, "kind"),
+          h.kind,
           [
-            ["text", G.take(G.get(h, "size"))],
-            ["bin", G.regex(/[01]/, "bit").pipe(G.repeat(G.get(h, "size")))],
+            ["text", G.take(h.size)],
+            ["bin", G.regex(/[01]/, "bit").pipe(G.repeat(h.size))],
           ] as const,
         )
         return { h, body }

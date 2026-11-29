@@ -134,8 +134,9 @@ G.print(netstring, { length: 3, payload: "hello" })
 This text variant of a netstring counts JavaScript UTF-16 code units, not
 encoded bytes. Use `effect-grammar/Binary` for byte-oriented formats.
 
-Printing verifies the dependency but does not compute it. To have the printer
-compute the length automatically, wrap the payload in `G.lengthPrefixed`:
+Printing verifies a dependency; it does not compute one unless you say how. To
+have the printer compute the length automatically, wrap the payload in
+`G.lengthPrefixed`:
 
 ```ts
 const payload = G.lengthPrefixed(G.integer.pipe(G.suffix(":"))).pipe(
@@ -146,9 +147,43 @@ G.print(payload, "hello")
 // Success: "5:hello,"
 ```
 
+### Computed wire fields
+
+A count is not always next to what it counts. In a DNS message, `qdcount` is
+followed by three other counts before the questions. `G.derive(target, source,
+compute)` declares the count as a function of another step, so the value carries
+no count:
+
+```ts
+const query = G.gen(function*() {
+  const id = yield* B.uint16
+  const qdcount = yield* B.uint16
+  const ancount = yield* B.uint16
+  const questions = yield* question.pipe(G.repeat(qdcount))
+  yield* G.derive(qdcount, questions, (all) => all.length)
+  return { id, ancount, questions }
+})
+```
+
+- **Printing** computes `compute(source)` and writes it where `qdcount` sits.
+  Later steps such as `G.repeat(question, qdcount)` see the computed value.
+- **Parsing** checks that the parsed `qdcount` equals `compute(questions)` with
+  `Equal.equals`, and fails naming the step if it does not.
+- `target` must be a whole step's `Ref`, and the gen may leave it out of its
+  return. `source` is a `Ref` from the same gen, or one of its fields, and the
+  gen must return it. Breaking either rule throws when the gen is built.
+- If the return does hold `target`, printing checks it against the computed
+  value instead of overwriting it.
+- `G.codec` leaves derived fields out of the value schema.
+
+`G.lengthPrefixed` and `G.countPrefixed` are small compositions of `G.derive`.
+
 Other ways to use dependent values:
 
-- `G.get(ref, "field")` reads a field from an object `Ref`.
+- `ref.field` is a `Ref` to a field of an object `Ref`, and `ref[0]` to a tuple
+  item. It nests: `header.layout.size`. Fields named like `Object.prototype`
+  members, such as `constructor`, are not reachable, and a `Ref` to a union that
+  includes a primitive or `undefined` has no fields.
 - `G.match(ref, entries)` chooses grammar branches based on a `Ref`.
 - `G.countPrefixed` derives array item counts.
 - `G.repeat(item, count)` accepts a number or a `Ref<number>`.
@@ -448,8 +483,8 @@ An empty issues list does not prove all inputs parse or all values print.
 - **Monadic parsers** allow arbitrary dependencies using opaque functions but
   hide the structure needed for printing.
 
-By providing a constrained dependency system (`Ref`, `G.get`, `G.match`), this
-library keeps the grammar inspectable enough to reverse while remaining
+By providing a constrained dependency system (`Ref`, `G.derive`, `G.match`),
+this library keeps the grammar inspectable enough to reverse while remaining
 expressive enough to handle length prefixes and tags.
 
 Related work:

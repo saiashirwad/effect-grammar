@@ -177,6 +177,7 @@ const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => 
   switch (node._tag) {
     case "Literal":
     case "Skip":
+    case "Derive":
       return leaf(Schema.Void)
     case "Regex":
       return leaf(

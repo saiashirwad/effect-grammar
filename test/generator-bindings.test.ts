@@ -173,7 +173,7 @@ describe("generator scopes and return shapes", () => {
       const headerGrammar = G.literal("h").pipe(G.as({ then: "number" as const }))
       const grammar = G.gen(function*() {
         const header = yield* headerGrammar
-        const value = yield* G.match(G.get(header, "then"), [["number", G.integer]] as const)
+        const value = yield* G.match(header.then, [["number", G.integer]] as const)
         return { header, value }
       })
 
@@ -310,7 +310,7 @@ describe("whole-ref composition", () => {
         () =>
           G.gen(function*() {
             const p = yield* point
-            return { x: G.get(p, "x"), y: G.get(p, "y") }
+            return { x: p.x, y: p.y }
           }),
         /property ref/,
       )
@@ -338,7 +338,7 @@ describe("whole-ref composition", () => {
         () =>
           G.gen(function*() {
             const w = yield* wrapped
-            return { first: G.get(w, "w") }
+            return { first: w.w }
           }),
         /property ref/,
       )

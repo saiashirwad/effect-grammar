@@ -19,7 +19,7 @@ import {
 import { preview } from "./errors.ts"
 import { assertInScope, sequence } from "./internal/generator.ts"
 
-export { gen, get } from "./internal/generator.ts"
+export { derive, gen } from "./internal/generator.ts"
 
 export const literal = (value: string): Grammar<void> => make({ _tag: "Literal", value, domain: "text" })
 

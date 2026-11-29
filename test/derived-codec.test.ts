@@ -399,7 +399,7 @@ describe("codec(grammar) dependencies", () => {
 
       const counted = G.codec(G.gen(function*() {
         const header = yield* G.struct({ count: G.integer.pipe(G.suffix(":")) })
-        const items = yield* G.regex(/[a-z]/).pipe(G.repeat(G.get(header, "count")))
+        const items = yield* G.regex(/[a-z]/).pipe(G.repeat(header.count))
         return { header, items }
       }))
       assert.deepEqual(yield* Schema.decodeEffect(counted)("2:ab"), { header: { count: 2 }, items: ["a", "b"] })

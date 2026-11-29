@@ -1,4 +1,4 @@
-import { Predicate, Result } from "effect"
+import { Equal, Predicate, Result } from "effect"
 
 import {
   type AnyGrammar,
@@ -119,6 +119,15 @@ const parseNode = (node: Node, state: State, env: Frame | undefined): Result.Res
       }
       const value = assembleOutput(node.output, local)
       return value === Unbound ? failAt(state, "a bound generator result") : Result.succeed(value)
+    }
+    case "Derive": {
+      const target = evaluate(node.target, env)
+      const source = evaluate(node.source, env)
+      if (target === Unbound || source === Unbound) return failAt(state, `a bound ${node.field}`)
+      const computed = node.compute(source)
+      return Equal.equals(computed, target)
+        ? Result.void
+        : failAt(state, `${node.field} to equal its derived value ${preview(computed)}, got ${preview(target)}`)
     }
     case "Surrounded": {
       const open = parseGrammar(node.open, state, env)

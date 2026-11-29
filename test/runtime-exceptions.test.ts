@@ -141,7 +141,7 @@ describe("operational exceptions", () => {
               encode: () => undefined,
             }),
           )
-          const body = yield* G.take(G.get(info, "size"))
+          const body = yield* G.take(info.size)
           yield* G.suspend(() => {
             later++
             return G.empty

@@ -97,22 +97,22 @@ const header = G.gen(function*() {
 G.gen(function*() {
   const h = yield* header
   const body = yield* G.match(
-    G.get(h, "kind"),
+    h.kind,
     [
-      ["a", G.take(G.get(h, "size"))],
-      ["b", G.integer.pipe(G.repeat(G.get(h, "size")))],
+      ["a", G.take(h.size)],
+      ["b", G.integer.pipe(G.repeat(h.size))],
     ] as const,
   )
-  // @ts-expect-error refs are opaque, even for known properties
-  void h.kind
+  const kindRef: G.Ref<"a" | "b"> = h.kind
+  const sizeRef: G.Ref<number> = h.size
+  void kindRef
+  void sizeRef
   // @ts-expect-error no such property
   void h.nope
-  // @ts-expect-error get checks the actual value's keys
-  G.get(h, "nope")
+  // @ts-expect-error a number ref has no fields
+  void h.size.nope
   // oxlint-disable-next-line typescript/no-misused-spread -- Verify that spreading loses the opaque ref type.
   const spread = { ...h }
-  // @ts-expect-error spreading a ref does not expose its value's fields
-  void spread.size
   // @ts-expect-error spreading a ref does not preserve its opaque identity
   const copied: G.Ref<G.Type<typeof header>> = spread
   void copied
@@ -164,7 +164,7 @@ void wordGrammar.node
 const reservedHeader = G.literal("h").pipe(G.as({ then: "a" as const }))
 G.gen(function*() {
   const value = yield* reservedHeader
-  const body = yield* G.match(G.get(value, "then"), [["a", G.integer]] as const)
+  const body = yield* G.match(value.then, [["a", G.integer]] as const)
   return { value, body }
 })
 

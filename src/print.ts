@@ -20,7 +20,7 @@ import {
 import { describeRoundTrip, exceptionMessage, preview, PrintError, type PrintIssue } from "./errors.ts"
 import { fromByteString, nonByte, toByteString } from "./internal/bytes.ts"
 import { describe } from "./internal/describe.ts"
-import { bindOutput, evaluate, type Frame, frame, Unbound } from "./internal/generator.ts"
+import { bindOutput, evaluate, type Frame, frame, settleDerived, Unbound } from "./internal/generator.ts"
 import { atPath, catchResult, inspect } from "./internal/runtime.ts"
 import { parseWithEnv } from "./parse.ts"
 
@@ -148,6 +148,8 @@ const printNode = (grammar: AnyGrammar, value: Value, env: Frame | undefined, st
       const local = frame(node.scope, node.steps.length, env)
       const boundOutput = bindOutput(node.output, value, local)
       if (Result.isFailure(boundOutput)) return Result.fail(boundOutput.failure)
+      const settled = settleDerived(node, local)
+      if (Result.isFailure(settled)) return Result.fail(settled.failure)
 
       let text = ""
       for (const [slot, step] of node.steps.entries()) {
@@ -161,6 +163,8 @@ const printNode = (grammar: AnyGrammar, value: Value, env: Frame | undefined, st
       }
       return Result.succeed(text)
     }
+    case "Derive":
+      return Result.succeed("")
     case "Optional":
       return value === undefined ? Result.succeed("") : printGrammar(node.inner, value, env, state)
     case "Surrounded": {

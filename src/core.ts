@@ -36,13 +36,23 @@ export type Unmixed<D extends Domain> = [Domain] extends [D] ? never : unknown
 
 export type Yielded<A> = [A] extends [void] ? void : Ref<A>
 
-export abstract class Ref<out A> {
+export abstract class RefBase<out A> {
   // A protected brand is omitted by object-spread inference, so a copy is not a Ref.
   declare protected readonly [RefTypeId]: Types.Covariant<A>
 }
 
+/** The fields a ref projects: object keys, or tuple indexes and length. Unions with primitives have none. */
+type Projection<A> =
+    [A] extends [Uint8Array | ((...args: any) => any)] ? unknown
+  : [A] extends [ReadonlyArray<unknown>] ? { readonly [K in Extract<keyof A, `${number}` | "length">]: Ref<A[K]> }
+  : [A] extends [object] ? { readonly [K in keyof A]: Ref<A[K]> }
+  : unknown
+
+/** A value bound by an earlier step. Reading a field returns a ref to that field. */
+export type Ref<A> = RefBase<A> & Projection<A>
+
 export type Denote<T> =
-    T extends Ref<infer A> ? A
+    T extends RefBase<infer A> ? A
   : T extends ReadonlyArray<unknown> ? { -readonly [K in keyof T]: Denote<T[K]> }
   : T extends object ? { -readonly [K in keyof T]: Denote<T[K]> }
   : T
@@ -119,6 +129,8 @@ export type BoundExpr =
   | { readonly _tag: "Ref"; readonly scope: ScopeId; readonly slot: number }
   | { readonly _tag: "Prop"; readonly object: BoundExpr; readonly key: PropertyKey }
 
+export type SlotExpr = Extract<BoundExpr, { readonly _tag: "Ref" }>
+
 export type Expr = BoundExpr | { readonly _tag: "Const"; readonly value: number }
 
 export const isCount = (value: Value): value is number =>
@@ -166,6 +178,15 @@ export type RepeatBounds =
   | { readonly _tag: "Exactly"; readonly count: Expr }
   | { readonly _tag: "Between"; readonly min: number; readonly max: number | undefined }
 
+export interface DeriveNode {
+  readonly _tag: "Derive"
+  readonly target: SlotExpr
+  readonly source: BoundExpr
+  readonly compute: (source: any) => Value
+  /** Names the target in messages. The gen fills it in when it compiles. */
+  readonly field: string
+}
+
 export type Node =
   | { readonly _tag: "Literal"; readonly value: string; readonly domain: Domain | undefined }
   | { readonly _tag: "Regex"; readonly source: string; readonly flags: string; readonly domain: Domain | undefined }
@@ -175,7 +196,10 @@ export type Node =
     readonly scope: ScopeId
     readonly steps: ReadonlyArray<SequenceStep>
     readonly output: ReturnLayout
+    /** The Derive steps, which printing settles before it prints any step. */
+    readonly derived: ReadonlyArray<DeriveNode>
   }
+  | DeriveNode
   | {
     readonly _tag: "Choice"
     readonly options: ReadonlyArray<AnyGrammar>
@@ -250,6 +274,7 @@ const syntaxOf = (node: Node): boolean => {
   switch (node._tag) {
     case "Literal":
     case "Skip":
+    case "Derive":
       return true
     case "Regex":
     case "Take":
@@ -289,6 +314,7 @@ const childrenOf = (node: Node): ReadonlyArray<AnyGrammar> => {
     case "Literal":
     case "Regex":
     case "Take":
+    case "Derive":
     case "Suspend":
       return []
     case "Sequence":

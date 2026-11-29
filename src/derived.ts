@@ -4,6 +4,7 @@ import {
   as,
   choice,
   countExpr,
+  derive,
   dispatch,
   empty,
   gen,
@@ -20,7 +21,6 @@ import {
   type AnyGrammar,
   type Domain,
   type DomainOf,
-  domainOf,
   type Grammar,
   make,
   type MatchKey,
@@ -99,23 +99,19 @@ type Body<D extends Domain> = [D] extends ["bytes"] ? Uint8Array : string
 /** Reads a length, then that many characters in text or bytes in binary. */
 export function lengthPrefixed<D extends Domain>(length: Grammar<number, D>): Grammar<Body<D>, D>
 export function lengthPrefixed(length: Grammar<number, Domain>): AnyGrammar {
-  type Packed = string | Uint8Array
-  // SAFETY: the schema matches the body the length grammar's domain produces.
-  const to = (domainOf(length) === "bytes" ? Schema.Uint8Array : Schema.String) as Schema.Schema<Packed>
   return gen(function*() {
     const size = yield* length
     // The take is neutral: the length grammar's domain decides between characters and bytes.
-    const take = make<Packed, Domain>({ _tag: "Take", count: countExpr(size, "lengthPrefixed"), domain: undefined })
-    // SAFETY: a body has a length, so it is not void and yielding it binds a Ref<Packed>.
-    const body = (yield* take) as Ref<Packed>
-    return { size, body }
-  }).pipe(
-    transform({
-      to,
-      decode: ({ body }) => body,
-      encode: (body: Packed) => ({ size: body.length, body }),
-    }),
-  )
+    const take = make<string | Uint8Array, Domain>({
+      _tag: "Take",
+      count: countExpr(size, "lengthPrefixed"),
+      domain: undefined,
+    })
+    // SAFETY: a body has a length, so it is not void and yielding it binds a Ref.
+    const body = (yield* take) as Ref<string | Uint8Array>
+    yield* derive(size, body, (packed) => packed.length)
+    return body
+  })
 }
 
 export const countPrefixed: {
@@ -132,16 +128,12 @@ export const countPrefixed: {
     item: Grammar<A, D>,
     count: Grammar<number, C>,
   ): Grammar<ReadonlyArray<A>, C | D> =>
-    transformNode(
-      gen(function*() {
-        const size = yield* count
-        const items = yield* repeat(item, size)
-        return { size, items }
-      }),
-      ({ items }) => Result.succeed(items),
-      (items: ReadonlyArray<A>) => Result.succeed({ size: items.length, items }),
-      (derive) => ({ _tag: "Array", item: derive(item) }),
-    ),
+    gen(function*() {
+      const size = yield* count
+      const items = yield* repeat(item, size)
+      yield* derive(size, items, (all) => all.length)
+      return items
+    }),
 )
 
 export const lexeme = suffix(trivia)

@@ -30,10 +30,10 @@ const frame = Grammar.gen(function*() {
   const parsedHeader = yield* header
   yield* Grammar.literal(":")
   const body = yield* Grammar.match(
-    Grammar.get(parsedHeader, "kind"),
+    parsedHeader.kind,
     [
-      ["text", Grammar.take(Grammar.get(parsedHeader, "size"))],
-      ["bits", Grammar.regex(/[01]/, "bit").pipe(Grammar.repeat(Grammar.get(parsedHeader, "size")))],
+      ["text", Grammar.take(parsedHeader.size)],
+      ["bits", Grammar.regex(/[01]/, "bit").pipe(Grammar.repeat(parsedHeader.size))],
     ] as const,
   )
   return { header: parsedHeader, body }
