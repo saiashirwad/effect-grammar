@@ -10,16 +10,17 @@ import {
   type Expr,
   type Grammar,
   isGrammar,
-  isSyntax,
   make,
   type Node,
   nodeOf,
+  pendingSuspensions,
   type Ref,
   RefBase,
   type ReturnLayout,
   type ScopeId,
   type SequenceStep,
   type SlotExpr,
+  syntaxState,
   type Value,
   type ValuePath,
 } from "../core.ts"
@@ -134,12 +135,28 @@ export const derive = <T, S>(target: Ref<T>, source: Ref<S>, compute: (source: S
 const rootOf = (expr: BoundExpr): SlotExpr => (expr._tag === "Ref" ? expr : rootOf(expr.object))
 
 const omittedValue = (where: string, grammar: AnyGrammar, slot: number): Error => {
-  const hint = nodeOf(grammar)._tag === "Suspend"
-    ? "; if the suspended grammar produces no value, declare it with suspend(thunk, { syntax: true })"
-    : ""
   return new Error(
-    `${where}: ${describeStep(grammar, slot)} is parsed but not returned; return it, or discard it with skip${hint}`,
+    `${where}: ${describeStep(grammar, slot)} is parsed but not returned; return it, or discard it with skip`,
   )
+}
+
+/**
+ * An omitted step must produce no value. When that hangs on a suspension, the check waits for the
+ * thunk to resolve, since it cannot run at construction.
+ */
+const requireSyntax = (where: string, grammar: AnyGrammar, slot: number): void => {
+  const state = syntaxState(grammar)
+  if (state === "no") throw omittedValue(where, grammar, slot)
+  if (state === "yes") return
+  const recheck = (): void => {
+    const next = syntaxState(grammar)
+    if (next === "no") throw omittedValue(where, grammar, slot)
+    if (next === "unknown") waitOn()
+  }
+  const waitOn = (): void => {
+    for (const suspension of pendingSuspensions(grammar)) (suspension.waiting ??= []).push(recheck)
+  }
+  waitOn()
 }
 
 /** Builds a Sequence node. Every omitted step must produce no value, so printing never has to invent one. */
@@ -185,7 +202,7 @@ const compileSequence = (
     }
     const { slot: target } = node.target
     const field = describeStep(grammars[target]!, target)
-    if (isSyntax(grammars[target]!)) throw new Error(`${where}: derive target ${field} produces no value`)
+    if (syntaxState(grammars[target]!) === "yes") throw new Error(`${where}: derive target ${field} produces no value`)
     if (targets.has(target)) throw new Error(`${where}: ${field} is derived twice`)
     targets.add(target)
     const named = { ...node, field }
@@ -204,7 +221,7 @@ const compileSequence = (
     }
   }
   for (const [slot, grammar] of grammars.entries()) {
-    if (paths[slot] === undefined && !targets.has(slot) && !isSyntax(grammar)) throw omittedValue(where, grammar, slot)
+    if (paths[slot] === undefined && !targets.has(slot)) requireSyntax(where, grammar, slot)
   }
   return { _tag: "Sequence", scope, steps, output, derived: derives }
 }

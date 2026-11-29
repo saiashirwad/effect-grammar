@@ -34,7 +34,6 @@ describe("dual combinators", () => {
       G.transform(G.integer, { to: Schema.String, decode: String, encode: Number }),
       "5",
     ],
-    ["defaulted", G.optional(G.integer).pipe(G.defaulted(0)), G.defaulted(G.optional(G.integer), 0), ""],
   ]
   for (const [name, last, first, text] of cases) {
     it(`${name}: both forms behave identically`, () => {

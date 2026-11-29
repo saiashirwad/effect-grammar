@@ -19,10 +19,9 @@ changes.
   value is decided when it is built, and `gen`, `seq`, and `as` throw when an
   omitted step can produce one. Use `skip(printAs)` to discard a value
   explicitly.
-- `suspend` counts as value-producing, since its thunk cannot run at
-  construction. Declare a syntax-only recursive grammar with `suspend(thunk, {
-  name, syntax: true })`. The declaration is checked when the thunk resolves,
-  and a false one fails like a broken thunk.
+- A `gen` that omits a `suspend` step is checked when the thunk resolves, since
+  it cannot run at construction. A step that turns out to produce a value fails
+  like a broken thunk.
 - Refs are opaque. Use `get(ref, key)` for dependent fields, including nested
   fields and array indices. Direct property access, coercion, and enumeration,
   including spread, throw during construction.
@@ -91,8 +90,7 @@ changes.
   recursive graphs. Empty-match analysis reports proven cases and leaves unknown
   cases to runtime progress checks. An empty issue list is not a proof that
   every input or value succeeds.
-- `describe` gives a shallow name without resolving suspensions. `render` is
-  removed. Schema codecs no longer set a `description` annotation.
+- `render` is removed. Schema codecs no longer set a `description` annotation.
 - Generator ownership is centralized in `src/internal/generator.ts`. Generators
   compile to `Sequence` nodes with local return slots and output paths attached
   to their steps. Foreign refs in return objects are rejected before later

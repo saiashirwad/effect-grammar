@@ -105,10 +105,9 @@ discard it by choosing a print representation with `G.skip(printAs)`.
 Syntax-only yields do not need to be returned. This also applies to `seq` and
 `as`, and is checked when the grammar is built.
 
-A suspended grammar cannot be inspected until it resolves, so `G.suspend` counts
-as value-producing. Declare a recursive syntax-only grammar with
-`G.suspend(thunk, { name, syntax: true })`; the declaration is checked when the
-thunk resolves.
+A suspended grammar cannot be inspected until it resolves, so a gen that omits
+one is checked when its thunk first resolves, not when the gen is built. A
+recursive grammar with no value just works with `G.suspend(() => g)`.
 
 ## Values that depend on earlier values
 
@@ -314,7 +313,12 @@ Use `Schema.toType(codec)` to get only the value schema.
   `ascii`, and `utf8`.
 
 Fields returned from `G.optional` are **required keys** whose value may be
-`undefined`.
+`undefined`. `G.optional(inner, { default })` parses an absent value as the
+default and prints the default as absent, so the field is never `undefined`.
+
+For whitespace, `G.whitespace()` skips any run and prints nothing;
+`G.whitespace(/\s+/, " ")` requires one and prints a space. `G.lexeme(token,
+trivia)` follows a token with such trivia.
 
 Derivation does not rerun already constructed `gen` blocks or run decode,
 encode, or predicate callbacks. It resolves suspension thunks, which may
@@ -457,7 +461,8 @@ If your grammar behaves unexpectedly, `G.diagnose(grammar)` inspects its
 structure and reports:
 
 - Invalid reference scopes.
-- Broken suspensions, including `syntax: true` declarations that do not hold.
+- Broken suspensions, including omitted gen steps that turn out to produce a
+  value.
 - Unbounded repetitions whose items can match empty input.
 
 ```ts

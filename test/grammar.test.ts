@@ -199,24 +199,9 @@ describe("gen", () => {
       )
     }))
 
-  it.effect("rejects an omitted suspension unless it is declared syntax-only", () =>
+  it.effect("infers an omitted suspension's syntax-only-ness when it resolves", () =>
     Effect.sync(() => {
-      const digits = G.suspend(() => G.regex(/\d+/), "digits")
-      assert.throws(
-        () =>
-          G.gen(function*() {
-            const a = yield* G.integer
-            yield* G.literal(",")
-            yield* digits
-            return { a }
-          }),
-        /gen: step 3 \(digits\) is parsed but not returned; .*suspend\(thunk, \{ syntax: true \}\)/,
-      )
-    }))
-
-  it.effect("checks a syntax-only suspension when it resolves", () =>
-    Effect.sync(() => {
-      const comma = G.suspend(() => G.literal(","), { name: "comma", syntax: true })
+      const comma = G.suspend(() => G.literal(","), "comma")
       const g = G.gen(function*() {
         const a = yield* G.integer
         yield* comma
@@ -225,7 +210,7 @@ describe("gen", () => {
       assert.deepEqual(parseOk(g, "1,"), { a: 1 })
       assert.equal(printOk(g, { a: 1 }), "1,")
 
-      const lying = G.suspend(() => G.regex(/\d+/), { name: "lying", syntax: true })
+      const lying = G.suspend(() => G.regex(/\d+/), "lying")
       const h = G.gen(function*() {
         const a = yield* G.integer
         yield* lying
@@ -233,7 +218,7 @@ describe("gen", () => {
       })
       assert.match(
         parseFail(h, "1 2").message,
-        /suspend "lying": declared syntax-only, but its grammar produces a value/,
+        /gen: step 2 \(lying\) is parsed but not returned; return it, or discard it with skip/,
       )
       assert.deepEqual(
         G.diagnose(h).map(({ _tag, path }) => ({ _tag, path })),
@@ -860,8 +845,10 @@ describe("as / flag / skip", () => {
     }))
 })
 
-describe("lexeme / symbol / trivia", () => {
-  const g = G.lexeme(G.integer).pipe(G.sepBy(G.symbol(",")), G.between(G.symbol("["), G.symbol("]")))
+describe("lexeme / whitespace", () => {
+  const trivia = G.whitespace()
+  const symbol = (value: string) => G.literal(value).pipe(G.lexeme(trivia))
+  const g = G.lexeme(G.integer, trivia).pipe(G.sepBy(symbol(",")), G.between(symbol("["), symbol("]")))
 
   it.effect("skips trailing whitespace after tokens", () =>
     Effect.sync(() => {
@@ -874,9 +861,9 @@ describe("lexeme / symbol / trivia", () => {
       assertRoundTrip(g, [1, 2])
     }))
 
-  it.effect("trivia is silent and optional", () =>
+  it.effect("whitespace is silent and optional by default", () =>
     Effect.sync(() => {
-      const spaced = G.integer.pipe(G.between(G.trivia, G.trivia))
+      const spaced = G.integer.pipe(G.between(trivia, trivia))
       assert.equal(parseOk(spaced, "  4 "), 4)
       assert.equal(printOk(spaced, 4), "4")
     }))

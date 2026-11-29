@@ -260,7 +260,7 @@ export const parseWithEnv = (
       line: domain === "bytes" ? undefined : before.split("\n").length,
       column: domain === "bytes" ? undefined : before.length - before.lastIndexOf("\n"),
       expected: [...expected],
-      found: code === undefined ? undefined : String.fromCodePoint(code),
+      found: code === undefined ? undefined : domain === "bytes" ? code : String.fromCodePoint(code),
     }),
   )
 }

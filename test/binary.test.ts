@@ -183,6 +183,7 @@ describe("bytes / lengthPrefixed / literal", () => {
       assert.deepEqual(parseOk(frame, 0x89, 0x50, 2, 7, 8), { size: 2, body: Uint8Array.of(7, 8) })
       assert.deepEqual(printOk(frame, { size: 2, body: Uint8Array.of(7, 8) }), [0x89, 0x50, 2, 7, 8])
       assert.equal(parseFail(frame, 0x89, 0x51).message, "byte 1: expected 0x89 0x50, found 0x51")
+      assert.equal(parseFail(frame, 0x89, 0x51).found, 0x51)
       assert.match(printFail(frame, { size: 3, body: Uint8Array.of(7, 8) }).message, /\.body: expected 3 bytes/)
     }))
 

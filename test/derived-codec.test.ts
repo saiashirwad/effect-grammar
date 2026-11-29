@@ -102,7 +102,7 @@ describe("codec(grammar) structure", () => {
         { path: ["value"], message: "Expected number" },
       ])
 
-      const defaulted = G.codec(G.optional(G.integer).pipe(G.defaulted(7)))
+      const defaulted = G.codec(G.optional(G.integer, { default: 7 }))
       assert.equal(yield* Schema.decodeEffect(defaulted)(""), 7)
       assert.equal(yield* Schema.encodeUnknownEffect(defaulted)(7), "")
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(defaulted)(undefined)), [{

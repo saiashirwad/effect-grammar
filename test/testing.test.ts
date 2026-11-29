@@ -9,7 +9,8 @@ import * as G from "../src/index.ts"
 import { assertParsePrintCanonical, assertPrintParse, checkCanonicalization, checkPrintParse } from "../src/testing.ts"
 import { hashed, plain, wrong } from "./helpers.ts"
 
-const canonical = G.integer.pipe(G.between(G.spaces, G.spaces))
+const spaces = G.whitespace(/\s+/, " ")
+const canonical = G.integer.pipe(G.between(spaces, spaces))
 
 describe("assertPrintParse", () => {
   it.effect("passes when the value round-trips", () =>

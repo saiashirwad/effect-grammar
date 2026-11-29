@@ -145,7 +145,7 @@ describe("operational exceptions", () => {
           yield* G.suspend(() => {
             later++
             return G.empty
-          }, { syntax: true })
+          })
           return { info, body }
         })
         for (const wrapped of wrappers(grammar)) {

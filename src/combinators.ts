@@ -1,4 +1,4 @@
-import { Function, Predicate, Result, Schema, SchemaIssue, SchemaParser } from "effect"
+import { Equal, Function, Predicate, Result, Schema, SchemaIssue, SchemaParser } from "effect"
 
 import {
   type AnyGrammar,
@@ -15,7 +15,9 @@ import {
   type Ref,
   type ScopeId,
   type Type,
+  type Value,
 } from "./core.ts"
+import { constantSchema } from "./internal/derive.ts"
 import { assertInScope, sequence } from "./internal/generator.ts"
 import { detectTag, forcedTag } from "./internal/tag.ts"
 
@@ -58,10 +60,10 @@ export const countExpr = (count: Ref<number> | number, where: string): Expr => {
 export const take = (count: Ref<number> | number): Grammar<string> =>
   make({ _tag: "Take", count: countExpr(count, "take"), domain: "text" })
 
-export const seq = <const Parts extends ReadonlyArray<Grammar<void, Domain>>>(
+export const seq = <const Parts extends ReadonlyArray<Delimiter>>(
   ...parts: Parts
-): Grammar<void, DomainOf<Parts[number]>> =>
-  sequence("seq", { _tag: "ScopeId" }, parts, { _tag: "Const", value: undefined })
+): Grammar<void, DelimiterDomain<Parts[number]>> =>
+  sequence("seq", { _tag: "ScopeId" }, parts.map(toGrammar), { _tag: "Const", value: undefined })
 
 type StructValue<Fields extends Readonly<Record<string, AnyGrammar>>> = {
   readonly [K in keyof Fields]: Type<Fields[K]>
@@ -185,8 +187,37 @@ export const match = <K extends string | number, const E extends { readonly [P i
   })
 }
 
-export const optional = <A, D extends Domain>(inner: Grammar<A, D>): Grammar<A | undefined, D> =>
-  make({ _tag: "Optional", inner })
+export interface OptionalOptions<A> {
+  /** Parses an absent value as `default`, and prints `default` as absent. */
+  readonly default: A
+}
+
+const isDefined = Schema.makeFilter((input: Value) => input !== undefined, { expected: "a defined value" })
+
+export const optional = <A, D extends Domain, O extends OptionalOptions<A> | undefined = undefined>(
+  inner: Grammar<A, D>,
+  options?: O,
+): Grammar<O extends OptionalOptions<A> ? A : A | undefined, D> => {
+  const absent = make<A | undefined, D>({ _tag: "Optional", inner })
+  if (options === undefined) {
+    // SAFETY: without a default the result type is Grammar<A | undefined, D>, which `absent` is.
+    return absent as never
+  }
+  const fallback = options.default
+  // SAFETY: with a default the result type is Grammar<A, D>, and the default replaces every undefined.
+  return transformNode<A | undefined, A | undefined, D>(
+    absent,
+    (input) => Result.succeed(input === undefined ? fallback : input),
+    (input) => Result.succeed(Equal.equals(input, fallback) ? undefined : input),
+    (derive) => ({
+      _tag: "Union",
+      members: [
+        { _tag: "Check", inner: derive(absent), check: () => isDefined },
+        { _tag: "Schema", schema: constantSchema(fallback) },
+      ],
+    }),
+  ) as never
+}
 
 export interface RepeatOptions {
   readonly min?: number
@@ -335,21 +366,28 @@ export const skip: {
 
 export interface SuspendOptions {
   readonly name?: string | undefined
-  /**
-   * Declares that the suspended grammar produces no value, so a gen may omit it. The thunk cannot
-   * run at construction, so this is checked when it resolves.
-   */
-  readonly syntax?: boolean | undefined
 }
 
 export const suspend = <A, D extends Domain = "text">(
   thunk: () => Grammar<A, D>,
   options?: string | SuspendOptions,
 ): Grammar<A, D> => {
-  const { name, syntax } = Predicate.isString(options) ? { name: options, syntax: false } : options ?? {}
-  return make({ _tag: "Suspend", thunk, name, syntax: syntax ?? false })
+  const name = Predicate.isString(options) ? options : options?.name
+  return make({ _tag: "Suspend", thunk, name })
 }
 
-export const trivia = regex(/\s*/, "trivia").pipe(skip(""))
-export const space = literal(" ")
-export const spaces = regex(/\s+/, "whitespace").pipe(skip(" "))
+/**
+ * Whitespace that parses by `pattern` and prints `print`. The default skips any run, including none,
+ * and prints nothing; pass `/\s+/` and `" "` to require a space.
+ */
+export const whitespace = (pattern: RegExp = /\s*/, print: string = ""): Grammar<void> =>
+  regex(pattern, "whitespace").pipe(skip(print))
+
+/** Follows `inner` with `trivia`, such as `whitespace()`, which parses after it and prints with it. */
+export const lexeme: {
+  <T extends Delimiter>(trivia: T): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<A, D | DelimiterDomain<T>>
+  <A, D extends Domain, T extends Delimiter>(inner: Grammar<A, D>, trivia: T): Grammar<A, D | DelimiterDomain<T>>
+} = Function.dual(
+  2,
+  <A, D extends Domain, T extends Delimiter>(inner: Grammar<A, D>, trivia: T) => suffix(inner, trivia),
+)

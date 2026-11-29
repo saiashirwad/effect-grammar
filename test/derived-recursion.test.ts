@@ -255,14 +255,16 @@ describe("derived schema recursion", () => {
 
   it.effect("defaults suspended optional values in text and binary codecs", () =>
     Effect.gen(function*() {
-      const grammar = G.suspend(() => G.optional(parenthesized())).pipe(G.label("optional number"), G.defaulted(7))
+      const grammar = G.optional(G.suspend(() => G.optional(parenthesized())).pipe(G.label("optional number")), {
+        default: 7,
+      })
       const codec = G.codec(grammar)
       assert.equal(yield* Schema.decodeEffect(codec)(""), 7)
       assert.equal(yield* Schema.decodeEffect(codec)("((2))"), 2)
       assert.equal(yield* Schema.encodeEffect(codec)(7), "")
       assert.equal(yield* Schema.encodeEffect(codec)(2), "2")
       assert.ok(Result.isFailure(Schema.encodeUnknownResult(codec)(undefined)))
-      const binary = G.codec(G.suspend(() => G.optional(Binary.uint8)).pipe(G.defaulted(7)))
+      const binary = G.codec(G.optional(G.suspend(() => G.optional(Binary.uint8)), { default: 7 }))
       assert.equal(yield* Schema.decodeEffect(binary)(new Uint8Array()), 7)
       assert.deepEqual(yield* Schema.encodeEffect(binary)(7), new Uint8Array())
     }))
@@ -270,7 +272,7 @@ describe("derived schema recursion", () => {
   it.effect("derives non-finite constants, defaults, and generator constants", () =>
     Effect.gen(function*() {
       for (const value of [Infinity, -Infinity, NaN]) {
-        for (const grammar of [G.empty.pipe(G.as(value)), G.optional(G.integer).pipe(G.defaulted(value))]) {
+        for (const grammar of [G.empty.pipe(G.as(value)), G.optional(G.integer, { default: value })]) {
           const codec = G.codec(grammar)
           assert.ok(Object.is(yield* Schema.decodeEffect(codec)(""), value))
           assert.equal(yield* Schema.encodeEffect(codec)(value), "")

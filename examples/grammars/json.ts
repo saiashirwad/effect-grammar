@@ -10,21 +10,25 @@ export type JsonValue =
   | ReadonlyArray<JsonValue>
   | { readonly [key: string]: JsonValue }
 
-const jsonNull = Grammar.symbol("null").pipe(Grammar.as(null))
+const trivia = Grammar.whitespace()
+const symbol = (value: string) => Grammar.literal(value).pipe(Grammar.lexeme(trivia))
+
+const jsonNull = symbol("null").pipe(Grammar.as(null))
 
 // Each branch prints only its own constant, so the round-trip check is unnecessary.
 const jsonBool = Grammar.choice([
-  Grammar.symbol("true").pipe(Grammar.as(true)),
-  Grammar.symbol("false").pipe(Grammar.as(false)),
+  symbol("true").pipe(Grammar.as(true)),
+  symbol("false").pipe(Grammar.as(false)),
 ])
 
-const jsonNumber = Grammar.lexeme(Grammar.regex(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number")).pipe(
+const jsonNumber = Grammar.lexeme(Grammar.regex(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number"), trivia).pipe(
   Grammar.transform({ to: Schema.Finite, decode: Number, encode: String }),
 )
 
 export const jsonString = Grammar.lexeme(
   // eslint-disable-next-line no-control-regex -- JSON strings must reject C0 controls.
   Grammar.regex(/"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/, "string"),
+  trivia,
 ).pipe(Grammar.via(Schema.fromJsonString(Schema.String)))
 
 // Every branch starts with a distinct character (n, t/f, digit/-, ", [, {), so no output can read
@@ -35,20 +39,20 @@ export const jsonValue: Grammar.Grammar<JsonValue> = Grammar.suspend(
 )
 
 const jsonArray = jsonValue.pipe(
-  Grammar.sepBy(Grammar.symbol(",")),
-  Grammar.between(Grammar.symbol("["), Grammar.symbol("]")),
+  Grammar.sepBy(symbol(",")),
+  Grammar.between(symbol("["), symbol("]")),
 )
 
 const member = Grammar.gen(function*() {
   const key = yield* jsonString
-  yield* Grammar.symbol(":")
+  yield* symbol(":")
   const value = yield* jsonValue
   return { key, value }
 })
 
 const jsonObject = member.pipe(
-  Grammar.sepBy(Grammar.symbol(",")),
-  Grammar.between(Grammar.symbol("{"), Grammar.symbol("}")),
+  Grammar.sepBy(symbol(",")),
+  Grammar.between(symbol("{"), symbol("}")),
   Grammar.transform({
     to: Schema.JsonObject,
     decode: (members): { readonly [key: string]: JsonValue } =>

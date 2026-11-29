@@ -9,12 +9,15 @@ import { assertRoundTrip } from "./helpers.ts"
 
 type Nested = number | ReadonlyArray<Nested>
 
+const trivia = Grammar.whitespace()
+const symbol = (value: string) => Grammar.literal(value).pipe(Grammar.lexeme(trivia))
+
 const nested: Grammar.Grammar<Nested> = Grammar.suspend(() =>
   Grammar.choice([
     Grammar.integer,
     nested.pipe(
-      Grammar.sepBy(Grammar.symbol(",")),
-      Grammar.between(Grammar.symbol("["), Grammar.symbol("]")),
+      Grammar.sepBy(symbol(",")),
+      Grammar.between(symbol("["), symbol("]")),
       Grammar.transform({
         // SAFETY: the callbacks pass the value through; the filter below checks it is an array.
         to: Schema.Unknown as Schema.Schema<Nested>,

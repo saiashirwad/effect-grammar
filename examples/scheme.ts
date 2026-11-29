@@ -40,12 +40,15 @@ const expr: Grammar.Grammar<Expr> = Grammar.suspend(
   "expr",
 )
 
+const trivia = Grammar.whitespace()
+const spaces = Grammar.whitespace(/\s+/, " ")
+
 const list = Grammar.gen(function*() {
   const elements = yield* expr.pipe(
-    Grammar.sepBy(Grammar.spaces),
+    Grammar.sepBy(spaces),
     Grammar.between(
-      Grammar.seq(Grammar.literal("("), Grammar.trivia),
-      Grammar.seq(Grammar.trivia, Grammar.literal(")")),
+      Grammar.seq("(", trivia),
+      Grammar.seq(trivia, ")"),
     ),
   )
   return { kind: "list" as const, elements }
@@ -123,7 +126,7 @@ const arityIssue = (node: List): Result.Result<Schema.FilterIssue, void> => {
 }
 
 const ValidScheme = Grammar.codec(
-  expr.pipe(Grammar.between(Grammar.trivia, Grammar.trivia)),
+  expr.pipe(Grammar.between(trivia, trivia)),
   { identifier: "Scheme" },
 ).check(
   Schema.makeFilter((e: Expr) => Array.from(Iterable.filterMap(walkLists(e), arityIssue))),

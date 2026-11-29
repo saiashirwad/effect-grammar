@@ -4,6 +4,7 @@ import { describe, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 
 import * as G from "../src/index.ts"
+import { parseFail } from "./helpers.ts"
 
 const word = G.regex(/[a-z]+/, "word")
 
@@ -149,24 +150,22 @@ describe("diagnose", () => {
       assert.equal(G.diagnose(G.choice([delayed!, delayed!])).length, 1)
     }))
 
-  it.effect("rejects an omitted suspension at construction without resolving it", () =>
+  it.effect("checks an omitted suspension when it resolves, not at construction", () =>
     Effect.sync(() => {
       let calls = 0
       const later = G.suspend(() => {
         calls++
         return word
       }, "word")
-      assert.throws(
-        () =>
-          G.gen(function*() {
-            yield* later
-            yield* G.literal(":")
-            const port = yield* G.integer
-            return { port }
-          }),
-        /gen: step 1 \(word\) is parsed but not returned/,
-      )
+      const grammar = G.gen(function*() {
+        yield* later
+        yield* G.literal(":")
+        const port = yield* G.integer
+        return { port }
+      })
       assert.equal(calls, 0)
+      assert.match(parseFail(grammar, "x:1").message, /gen: step 1 \(word\) is parsed but not returned/)
+      assert.deepEqual(G.diagnose(grammar).map(({ _tag }) => _tag), ["InvalidSuspend"])
     }))
 
   it.effect("accepts an omitted dependent skip without evaluating its ref", () =>
@@ -221,7 +220,7 @@ describe("diagnose", () => {
         G.optional(G.literal("a")),
         G.choice([G.literal("b"), word.pipe(G.skip("word"))]),
         G.choice([G.literal("c"), G.empty], { backtrack: "roundTrip" }),
-        G.suspend(() => G.seq(G.literal("d"), G.trivia), { syntax: true }).pipe(
+        G.suspend(() => G.seq("d", G.whitespace())).pipe(
           G.between("[", "]"),
           G.label("syntax"),
         ),
@@ -332,7 +331,7 @@ describe("diagnose", () => {
       const broken = G.suspend<void>(() => {
         calls++
         throw new Error("broken thunk")
-      }, { syntax: true })
+      })
       assert.deepEqual(G.diagnose(broken.pipe(G.many())), [
         { _tag: "InvalidSuspend", path: ["inner"], message: "invalid suspend: broken thunk" },
       ])
@@ -357,7 +356,7 @@ describe("diagnose", () => {
       assert.equal(G.diagnose(broken.pipe(G.repeat(0)))[0]!._tag, "InvalidSuspend")
     }))
 
-  it.effect("terminates on valid recursive values and accepts declared recursive syntax", () =>
+  it.effect("terminates on valid recursive values and infers recursive syntax", () =>
     Effect.sync(() => {
       type Tree = number | ReadonlyArray<Tree>
       const tree: G.Grammar<Tree> = G.suspend(
@@ -369,7 +368,6 @@ describe("diagnose", () => {
 
       const recursiveSyntax: G.Grammar<void> = G.suspend(
         () => G.choice([G.literal("x"), recursiveSyntax.pipe(G.between("[", "]"))]),
-        { syntax: true },
       )
       assert.deepEqual(G.diagnose(recursiveSyntax), [])
       assert.deepEqual(G.diagnose(G.seq(recursiveSyntax)), [])
@@ -378,13 +376,6 @@ describe("diagnose", () => {
       })
       assert.deepEqual(G.diagnose(deferred), [])
       assert.equal(Result.getOrThrow(G.print(deferred, undefined)), "x")
-
-      // Without the declaration, a recursive void grammar must be skipped explicitly.
-      const undeclared: G.Grammar<void> = G.suspend(() =>
-        G.choice([G.literal("x"), undeclared.pipe(G.between("[", "]"))])
-      )
-      assert.throws(() => G.seq(undeclared), /declare it with suspend\(thunk, \{ syntax: true \}\)/)
-      assert.deepEqual(G.diagnose(G.seq(undeclared.pipe(G.skip<void>(undefined)))), [])
     }))
 
   it.effect("retains ancestor scope checks for shared recursive grammars in either branch order", () =>
@@ -444,8 +435,6 @@ describe("direct operations", () => {
         return G.literal("y")
       }, "later")
       const product = G.tuple(word, unrelated)
-      assert.equal(G.describe(product), "gen")
-      assert.equal(G.describe(unrelated), "later")
       assert.throws(
         () =>
           G.gen(function*() {

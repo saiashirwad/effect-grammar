@@ -6,7 +6,6 @@ const GrammarTypeId: unique symbol = Symbol.for("effect-grammar/Grammar")
 const NodeTypeId: unique symbol = Symbol("effect-grammar/Node")
 const RefTypeId: unique symbol = Symbol("effect-grammar/Ref")
 const DomainTypeId: unique symbol = Symbol("effect-grammar/Domain")
-const SyntaxTypeId: unique symbol = Symbol("effect-grammar/Syntax")
 const RuntimeDomainId: unique symbol = Symbol("effect-grammar/RuntimeDomain")
 
 export type Domain = "text" | "bytes"
@@ -16,8 +15,6 @@ export type Value = {} | null | undefined
 export interface AnyGrammar extends Pipeable.Pipeable {
   readonly [NodeTypeId]: Node
   readonly [DomainTypeId]: Domain
-  /** True when the grammar produces no value, so a gen may omit it from its return. */
-  readonly [SyntaxTypeId]: boolean
   /** The domain of the grammar's terminals, or undefined when it is neutral or still suspended. */
   readonly [RuntimeDomainId]: Domain | undefined
 }
@@ -61,12 +58,10 @@ class GrammarImpl<A, D extends Domain> implements Grammar<A, D> {
   declare readonly [GrammarTypeId]: Types.Invariant<A>
   declare readonly [DomainTypeId]: D
   readonly [NodeTypeId]: Node
-  readonly [SyntaxTypeId]: boolean
   readonly [RuntimeDomainId]: Domain | undefined
 
   constructor(node: Node) {
     this[NodeTypeId] = node
-    this[SyntaxTypeId] = syntaxOf(node)
     this[RuntimeDomainId] = domainOfNode(node)
   }
 
@@ -85,8 +80,31 @@ export const make = <A, D extends Domain = "text">(node: Node): Grammar<A, D> =>
 
 export const nodeOf = (grammar: AnyGrammar): Node => grammar[NodeTypeId]
 
-/** Whether a grammar produces no value: it parses to undefined and prints without one. */
-export const isSyntax = (grammar: AnyGrammar): boolean => grammar[SyntaxTypeId]
+/**
+ * Whether a grammar produces no value: it parses to undefined and prints without one. "unknown"
+ * means the answer hangs on a suspension that has not resolved yet. A suspension that is already
+ * being visited counts as syntax, so a cycle alone never adds a value.
+ */
+export const syntaxState = (grammar: AnyGrammar, seen: Set<Suspension> = new Set()): "yes" | "no" | "unknown" =>
+  syntaxOf(nodeOf(grammar), seen)
+
+/** The unresolved suspensions an "unknown" syntax answer waits on. */
+export const pendingSuspensions = (
+  grammar: AnyGrammar,
+  found: Set<Suspension> = new Set(),
+  seen: Set<AnyGrammar> = new Set(),
+): Set<Suspension> => {
+  if (seen.has(grammar)) return found
+  seen.add(grammar)
+  const node = nodeOf(grammar)
+  if (node._tag === "Suspend") {
+    if (node.resolved === undefined) found.add(node)
+    else pendingSuspensions(node.resolved, found, seen)
+    return found
+  }
+  for (const child of childrenOf(node)) pendingSuspensions(child, found, seen)
+  return found
+}
 
 /** The domain found at construction, without resolving any suspension. */
 export const builtDomain = (grammar: AnyGrammar): Domain | undefined => grammar[RuntimeDomainId]
@@ -242,8 +260,8 @@ export type Node =
     readonly _tag: "Suspend"
     readonly thunk: () => AnyGrammar
     readonly name?: string | undefined
-    /** Declared, because the thunk cannot run at construction. Checked when it resolves. */
-    readonly syntax: boolean
+    /** Checks that wait for the thunk, such as a gen omitting this step, run when it resolves. */
+    waiting?: Array<() => void> | undefined
     resolved?: AnyGrammar | undefined
     resolving?: true | undefined
   }
@@ -264,41 +282,66 @@ export const resolve = (node: Suspension): AnyGrammar => {
   try {
     const target = node.thunk()
     if (!isGrammar(target)) throw new TypeError(`${where}: thunk must return a grammar`)
-    if (node.syntax && !isSyntax(target)) {
-      throw new TypeError(`${where}: declared syntax-only, but its grammar produces a value`)
-    }
     node.resolved = target
+    const waiting = node.waiting
+    delete node.waiting
+    try {
+      for (const check of waiting ?? []) check()
+    } catch (error) {
+      delete node.resolved
+      node.waiting = waiting
+      throw error
+    }
     return target
   } finally {
     delete node.resolving
   }
 }
 
-const syntaxOf = (node: Node): boolean => {
+const allSyntax = (grammars: ReadonlyArray<AnyGrammar>, seen: Set<Suspension>): "yes" | "no" | "unknown" => {
+  let state: "yes" | "unknown" = "yes"
+  for (const grammar of grammars) {
+    const next = syntaxState(grammar, seen)
+    if (next === "no") return "no"
+    if (next === "unknown") state = "unknown"
+  }
+  return state
+}
+
+const syntaxOf = (node: Node, seen: Set<Suspension>): "yes" | "no" | "unknown" => {
   switch (node._tag) {
     case "Literal":
     case "Skip":
     case "Derive":
-      return true
+      return "yes"
     case "Regex":
     case "Take":
     case "Repeat":
     case "Transform":
     case "Filter":
-      return false
+      return "no"
     case "Sequence":
       return (node.output._tag === "Slot" || (node.output._tag === "Const" && node.output.value === undefined))
-        && node.steps.every((step) => isSyntax(step.grammar))
+        ? allSyntax(node.steps.map((step) => step.grammar), seen)
+        : "no"
     case "Choice":
-      return node.print._tag !== "Tag" && node.options.every(isSyntax)
+      return node.print._tag !== "Tag" ? allSyntax(node.options, seen) : "no"
     case "Match":
-      return node.cases.every((matchCase) => isSyntax(matchCase.grammar))
+      return allSyntax(node.cases.map((matchCase) => matchCase.grammar), seen)
     case "Optional":
     case "Surrounded":
     case "Label":
-      return isSyntax(node.inner)
-    case "Suspend":
-      return node.syntax
+      return syntaxState(node.inner, seen)
+    case "Suspend": {
+      if (seen.has(node)) return "yes"
+      if (node.resolved === undefined) return "unknown"
+      seen.add(node)
+      try {
+        return syntaxState(node.resolved, seen)
+      } finally {
+        seen.delete(node)
+      }
+    }
   }
 }
 

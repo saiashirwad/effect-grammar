@@ -118,7 +118,7 @@ G.seq(G.literal("a"), G.integer)
 // @ts-expect-error integer is not silent
 G.integer.pipe(G.as(1))
 
-const s2: G.Grammar<void> = G.seq(G.literal("a"), G.optional(G.symbol("b").pipe(G.between("<", ">"))))
+const s2: G.Grammar<void> = G.seq("a", G.optional(G.literal("b").pipe(G.between("<", ">"))))
 
 const voidChoice: G.Grammar<void> = G.choice([G.literal("a"), G.literal("b")])
 

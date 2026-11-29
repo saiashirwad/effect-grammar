@@ -12,7 +12,8 @@ type Group = { readonly kind: "group"; readonly inner: Query }
 type AtomicQuery = Term | Qualifier | Not | Group
 type Query = AtomicQuery | And | Or
 
-const ws = Grammar.regex(/\s+/, "whitespace").pipe(Grammar.skip(" "))
+const trivia = Grammar.whitespace()
+const ws = Grammar.whitespace(/\s+/, " ")
 const token = (expected: string) => Grammar.regex(/[^\s():"']+/, expected)
 const doubleQuoted = Grammar.regex(/[^"]*/, "string content").pipe(Grammar.between("\"", "\""))
 
@@ -54,7 +55,7 @@ const qualifier = Grammar.gen(function*() {
 const query: Grammar.Grammar<Query> = Grammar.suspend(() => orExpr, "query")
 
 const group = Grammar.gen(function*() {
-  const inner = yield* query.pipe(Grammar.between(Grammar.trivia, Grammar.trivia), Grammar.between("(", ")"))
+  const inner = yield* query.pipe(Grammar.between(trivia, trivia), Grammar.between("(", ")"))
   return { kind: "group" as const, inner }
 })
 
@@ -95,10 +96,10 @@ const nary = <const Kind extends "and" | "or", Part extends Query>(
     part,
   ])
 
-const andSep = Grammar.seq(ws, Grammar.optional(Grammar.seq(Grammar.literal("AND"), ws)))
+const andSep = Grammar.seq(ws, Grammar.optional(Grammar.seq("AND", ws)))
 const andExpr = nary("and", andSep, notExpr)
 
-const orSep = Grammar.seq(ws, Grammar.literal("OR"), ws)
+const orSep = Grammar.seq(ws, "OR", ws)
 const orExpr = nary("or", orSep, andExpr)
 
 const pattern = (re: RegExp, identifier: string, message: string) =>
@@ -233,7 +234,7 @@ const qualifierIssues = (node: Qualifier): ReadonlyArray<Schema.FilterIssue> => 
 }
 
 const ValidGithubQuery = Grammar.codec(
-  query.pipe(Grammar.between(Grammar.trivia, Grammar.trivia)),
+  query.pipe(Grammar.between(trivia, trivia)),
   { identifier: "GithubQuery" },
 ).check(
   Schema.makeFilter((q: Query) => Array.from(Iterable.flatMap(walkQualifiers(q), qualifierIssues))),
