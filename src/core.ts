@@ -7,6 +7,7 @@ const NodeTypeId: unique symbol = Symbol("effect-grammar/Node")
 const RefTypeId: unique symbol = Symbol("effect-grammar/Ref")
 const DomainTypeId: unique symbol = Symbol("effect-grammar/Domain")
 const SyntaxTypeId: unique symbol = Symbol("effect-grammar/Syntax")
+const RuntimeDomainId: unique symbol = Symbol("effect-grammar/RuntimeDomain")
 
 export type Domain = "text" | "bytes"
 
@@ -17,6 +18,8 @@ export interface AnyGrammar extends Pipeable.Pipeable {
   readonly [DomainTypeId]: Domain
   /** True when the grammar produces no value, so a gen may omit it from its return. */
   readonly [SyntaxTypeId]: boolean
+  /** The domain of the grammar's terminals, or undefined when it is neutral or still suspended. */
+  readonly [RuntimeDomainId]: Domain | undefined
 }
 
 export interface Grammar<in out A, out D extends Domain = "text"> extends AnyGrammar {
@@ -28,8 +31,8 @@ export interface Grammar<in out A, out D extends Domain = "text"> extends AnyGra
 export type Type<G> = G extends Grammar<infer A, Domain> ? A : never
 export type DomainOf<G> = G extends AnyGrammar ? G[typeof DomainTypeId] : never
 
-/** A grammar that consumes and emits no domain-specific input. */
-export type NeutralGrammar<A> = Grammar<A, never>
+/** Erases a grammar whose terminals mix text and bytes, so no runner accepts it. */
+export type Unmixed<D extends Domain> = [Domain] extends [D] ? never : unknown
 
 export type Yielded<A> = [A] extends [void] ? void : Ref<A>
 
@@ -49,10 +52,12 @@ class GrammarImpl<A, D extends Domain> implements Grammar<A, D> {
   declare readonly [DomainTypeId]: D
   readonly [NodeTypeId]: Node
   readonly [SyntaxTypeId]: boolean
+  readonly [RuntimeDomainId]: Domain | undefined
 
   constructor(node: Node) {
     this[NodeTypeId] = node
     this[SyntaxTypeId] = syntaxOf(node)
+    this[RuntimeDomainId] = domainOfNode(node)
   }
 
   pipe() {
@@ -72,6 +77,37 @@ export const nodeOf = (grammar: AnyGrammar): Node => grammar[NodeTypeId]
 
 /** Whether a grammar produces no value: it parses to undefined and prints without one. */
 export const isSyntax = (grammar: AnyGrammar): boolean => grammar[SyntaxTypeId]
+
+/** The domain found at construction, without resolving any suspension. */
+export const builtDomain = (grammar: AnyGrammar): Domain | undefined => grammar[RuntimeDomainId]
+
+/**
+ * The domain a grammar's terminals belong to, or undefined for a neutral grammar. Construction
+ * cannot see through a suspension, so a grammar that still reads neutral resolves its suspensions
+ * here, which runs their thunks.
+ */
+export const domainOf = (grammar: AnyGrammar, seen: Set<Suspension> = new Set()): Domain | undefined => {
+  const domain = grammar[RuntimeDomainId]
+  if (domain !== undefined) return domain
+  const node = nodeOf(grammar)
+  let targets: ReadonlyArray<AnyGrammar>
+  if (node._tag === "Suspend") {
+    if (seen.has(node)) return undefined
+    seen.add(node)
+    try {
+      targets = [resolve(node)]
+    } catch {
+      return undefined
+    }
+  } else {
+    targets = childrenOf(node)
+  }
+  for (const target of targets) {
+    const found = domainOf(target, seen)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
 
 export const isGrammar = <T>(value: T): value is T & AnyGrammar => Predicate.hasProperty(value, GrammarTypeId)
 
@@ -131,9 +167,9 @@ export type RepeatBounds =
   | { readonly _tag: "Between"; readonly min: number; readonly max: number | undefined }
 
 export type Node =
-  | { readonly _tag: "Literal"; readonly value: string }
-  | { readonly _tag: "Regex"; readonly source: string; readonly flags: string }
-  | { readonly _tag: "Take"; readonly count: Expr }
+  | { readonly _tag: "Literal"; readonly value: string; readonly domain: Domain | undefined }
+  | { readonly _tag: "Regex"; readonly source: string; readonly flags: string; readonly domain: Domain | undefined }
+  | { readonly _tag: "Take"; readonly count: Expr; readonly domain: Domain | undefined }
   | {
     readonly _tag: "Sequence"
     readonly scope: ScopeId
@@ -236,3 +272,45 @@ const syntaxOf = (node: Node): boolean => {
       return node.syntax
   }
 }
+
+const mergeDomains = (grammars: ReadonlyArray<AnyGrammar>): Domain | undefined => {
+  let found: Domain | undefined
+  for (const grammar of grammars) {
+    const domain = grammar[RuntimeDomainId]
+    if (domain === undefined) continue
+    if (found !== undefined && found !== domain) throw new TypeError("grammar mixes text and bytes terminals")
+    found = domain
+  }
+  return found
+}
+
+const childrenOf = (node: Node): ReadonlyArray<AnyGrammar> => {
+  switch (node._tag) {
+    case "Literal":
+    case "Regex":
+    case "Take":
+    case "Suspend":
+      return []
+    case "Sequence":
+      return node.steps.map((step) => step.grammar)
+    case "Choice":
+      return node.options
+    case "Match":
+      return node.cases.map((matchCase) => matchCase.grammar)
+    case "Surrounded":
+      return [node.open, node.inner, node.close]
+    case "Repeat":
+      return [node.inner, node.sep]
+    case "Optional":
+    case "Transform":
+    case "Filter":
+    case "Skip":
+    case "Label":
+      return [node.inner]
+  }
+}
+
+const domainOfNode = (node: Node): Domain | undefined =>
+  node._tag === "Literal" || node._tag === "Regex" || node._tag === "Take"
+    ? node.domain
+    : mergeDomains(childrenOf(node))

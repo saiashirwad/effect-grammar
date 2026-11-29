@@ -1,7 +1,6 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 const offset = Grammar.integer.pipe(Grammar.filter((value: number) => value >= 0, "a non-negative byte offset"))
 
@@ -29,7 +28,7 @@ const suffix = Grammar.gen(function*() {
   return { kind: "suffix" as const, length }
 })
 
-export const ByteRangeCodec = GrammarSchema.codec(
+export const ByteRangeCodec = Grammar.codec(
   Grammar.dispatch(
     "kind",
     [

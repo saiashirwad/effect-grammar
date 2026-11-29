@@ -1,7 +1,6 @@
 import { Console, Effect, Iterable, Result, Schema, SchemaIssue } from "effect"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 type Atom = Grammar.Type<typeof numberAtom | typeof stringAtom | typeof booleanAtom | typeof symbolAtom>
 
@@ -138,7 +137,7 @@ const arityIssue = (node: List): Result.Result<Schema.FilterIssue, void> => {
   return Result.succeed({ path: [name], issue: `expected ${bound} argument(s), got ${arity}` })
 }
 
-const ValidScheme = GrammarSchema.codec(
+const ValidScheme = Grammar.codec(
   expr.pipe(Grammar.between(Grammar.trivia, Grammar.trivia)),
   { identifier: "Scheme" },
 ).check(

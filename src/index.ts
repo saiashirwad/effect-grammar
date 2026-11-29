@@ -35,7 +35,7 @@ export {
   trivia,
   tuple,
 } from "./combinators.ts"
-export type { Domain, DomainOf, Grammar, NeutralGrammar, Ref, Type } from "./core.ts"
+export type { Domain, Grammar, Ref, Type } from "./core.ts"
 export {
   countPrefixed,
   defaulted,
@@ -49,5 +49,6 @@ export {
 } from "./derived.ts"
 export { ParseError, PrintError, type PrintIssue } from "./errors.ts"
 export { describe } from "./internal/describe.ts"
+export { codec, type CodecOptions } from "./internal/schema.ts"
 export { parse } from "./parse.ts"
 export { print, printUnchecked } from "./print.ts"

@@ -1,7 +1,8 @@
-import { Result } from "effect"
+import { Predicate, Result } from "effect"
 
 import {
   type AnyGrammar,
+  builtDomain,
   caseFor,
   type Domain,
   type Grammar,
@@ -12,10 +13,11 @@ import {
   type RepeatBounds,
   resolve,
   type Suspension,
+  type Unmixed,
   type Value,
 } from "./core.ts"
 import { exceptionMessage, ParseError, preview } from "./errors.ts"
-import { fromByteString } from "./internal/bytes.ts"
+import { fromByteString, toByteString } from "./internal/bytes.ts"
 import { describe } from "./internal/describe.ts"
 import { assembleOutput, evaluate, type Frame, frame, Unbound } from "./internal/generator.ts"
 import { catchResult } from "./internal/runtime.ts"
@@ -254,12 +256,40 @@ export const parseWithEnv = (
   )
 }
 
+const unreadable = (message: string): ParseError =>
+  new ParseError({ pos: 0, line: undefined, column: undefined, expected: [message], found: undefined })
+
+export type InputOf<D extends Domain> =
+    [D] extends [never] ? string | Uint8Array
+  : [D] extends ["bytes"] ? Uint8Array
+  : string
+
 export const parseDomain = <A, D extends Domain>(
   grammar: Grammar<A, D>,
   input: string,
-  domain: Domain = "text",
+  domain: Domain,
 ): Result.Result<A, ParseError> =>
   // SAFETY: interpreting Grammar<A> preserves its output type across every node.
   parseWithEnv(grammar, input, undefined, domain) as Result.Result<A, ParseError>
 
-export const parse: <A>(grammar: Grammar<A, "text">, input: string) => Result.Result<A, ParseError> = parseDomain
+/** Parses text or bytes. A neutral grammar takes its domain from the input. */
+export const parse = <A, D extends Domain>(
+  grammar: Grammar<A, D> & Unmixed<D>,
+  input: InputOf<D>,
+): Result.Result<A, ParseError> => {
+  // The input picks the domain, so parsing never runs a suspension thunk early.
+  const domain: Domain = Predicate.isString(input) ? "text" : "bytes"
+  const built = builtDomain(grammar)
+  if (built !== undefined && built !== domain) {
+    return Result.fail(unreadable(`${built === "text" ? "a string" : "a Uint8Array"} input`))
+  }
+  if (Predicate.isString(input)) return parseDomain(grammar, input, domain)
+  if (!Predicate.isUint8Array(input)) return Result.fail(unreadable("a Uint8Array input"))
+  return Result.flatMap(
+    catchResult(
+      () => Result.succeed(toByteString(input)),
+      (error) => unreadable(`readable bytes: ${exceptionMessage(error)}`),
+    ),
+    (binary) => parseDomain(grammar, binary, domain),
+  )
+}

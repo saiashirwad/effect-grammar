@@ -1,6 +1,6 @@
 import { Console, Effect, Result } from "effect"
 
-import * as Grammar from "../src/text.ts"
+import * as Grammar from "../src/index.ts"
 
 // This text format counts UTF-16 code units. Byte-oriented netstrings need Binary.
 

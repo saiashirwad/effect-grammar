@@ -5,6 +5,7 @@ import {
   caseFor,
   type ChoicePrint,
   type Domain,
+  domainOf,
   type Grammar,
   isCount,
   matchesWhole,
@@ -13,6 +14,7 @@ import {
   type RepeatBounds,
   resolve,
   type Suspension,
+  type Unmixed,
   type Value,
 } from "./core.ts"
 import { describeRoundTrip, exceptionMessage, preview, PrintError, type PrintIssue } from "./errors.ts"
@@ -253,26 +255,57 @@ const printNode = (grammar: AnyGrammar, value: Value, env: Frame | undefined, st
   }
 }
 
-export const printUncheckedDomain = <A, D extends Domain>(
+export type OutputOf<D extends Domain> =
+    [D] extends [never] ? string
+  : [D] extends ["bytes"] ? Uint8Array
+  : string
+
+const printUncheckedDomain = <A, D extends Domain>(
   grammar: Grammar<A, D>,
   value: A,
-  domain: Domain = "text",
+  domain: Domain,
 ): Result.Result<string, PrintError> =>
   Result.mapError(
     printGrammar(grammar, value, undefined, { domain, activeFor: new Map() }),
     (issue) => new PrintError({ issue }),
   )
 
-export const printDomain = <A, D extends Domain>(
+const printDomain = <A, D extends Domain>(
   grammar: Grammar<A, D>,
   value: A,
-  domain: Domain = "text",
+  domain: Domain,
 ): Result.Result<string, PrintError> =>
   Result.flatMap(printUncheckedDomain(grammar, value, domain), (printed) => {
     const issue = roundTripIssue(grammar, value, printed, undefined, domain)
     return issue === undefined ? Result.succeed(printed) : Result.fail(new PrintError({ issue }))
   })
 
-export const print: <A>(grammar: Grammar<A, "text">, value: A) => Result.Result<string, PrintError> = printDomain
-export const printUnchecked: <A>(grammar: Grammar<A, "text">, value: A) => Result.Result<string, PrintError> =
-  printUncheckedDomain
+const toOutput = <D extends Domain>(
+  domain: Domain,
+  value: Value,
+  printed: Result.Result<string, PrintError>,
+): Result.Result<OutputOf<D>, PrintError> =>
+  // SAFETY: the domain is bytes exactly when D is bytes, and neutral grammars print text.
+  (domain === "text" ? printed : Result.flatMap(printed, (binary) =>
+    nonByte.test(binary)
+      ? Result.fail(
+        new PrintError({ issue: { _tag: "InvalidValue", expected: "only bytes to be printed", actual: value } }),
+      )
+      : Result.succeed(fromByteString(binary)))) as Result.Result<OutputOf<D>, PrintError>
+
+/** Prints text or bytes, then checks that the output parses back to the value. A neutral grammar prints text. */
+export const print = <A, D extends Domain>(
+  grammar: Grammar<A, D> & Unmixed<D>,
+  value: A,
+): Result.Result<OutputOf<D>, PrintError> => {
+  const domain = domainOf(grammar) ?? "text"
+  return toOutput(domain, value, printDomain(grammar, value, domain))
+}
+
+export const printUnchecked = <A, D extends Domain>(
+  grammar: Grammar<A, D> & Unmixed<D>,
+  value: A,
+): Result.Result<OutputOf<D>, PrintError> => {
+  const domain = domainOf(grammar) ?? "text"
+  return toOutput(domain, value, printUncheckedDomain(grammar, value, domain))
+}

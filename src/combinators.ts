@@ -20,15 +20,15 @@ import { assertInScope, sequence } from "./internal/generator.ts"
 
 export { gen, get } from "./internal/generator.ts"
 
-export const literal = (value: string): Grammar<void> => make({ _tag: "Literal", value })
+export const literal = (value: string): Grammar<void> => make({ _tag: "Literal", value, domain: "text" })
 
-export const empty = make<void, never>({ _tag: "Literal", value: "" })
+export const empty = make<void, never>({ _tag: "Literal", value: "", domain: undefined })
 
 type Delimiter = Grammar<void, Domain> | string
 type DelimiterDomain<T> = T extends string ? "text" : DomainOf<T>
 
 export const toGrammar = <T extends Delimiter>(value: T): Grammar<void, DelimiterDomain<T>> =>
-  make(Predicate.isString(value) ? { _tag: "Literal", value } : nodeOf(value))
+  make(Predicate.isString(value) ? { _tag: "Literal", value, domain: "text" } : nodeOf(value))
 
 export const label = (name: string) => <A, D extends Domain>(inner: Grammar<A, D>): Grammar<A, D> =>
   make({ _tag: "Label", inner, name })
@@ -38,6 +38,7 @@ export const regex = (expression: RegExp, name?: string): Grammar<string> => {
     _tag: "Regex",
     source: expression.source,
     flags: expression.flags.replace(/[gy]/g, ""),
+    domain: "text",
   })
   return name === undefined ? grammar : label(name)(grammar)
 }
@@ -49,7 +50,7 @@ export const countExpr = (count: Ref<number> | number, where: string): Expr => {
 }
 
 export const take = (count: Ref<number> | number): Grammar<string> =>
-  make({ _tag: "Take", count: countExpr(count, "take") })
+  make({ _tag: "Take", count: countExpr(count, "take"), domain: "text" })
 
 export const seq = <const Parts extends ReadonlyArray<Grammar<void, Domain>>>(
   ...parts: Parts

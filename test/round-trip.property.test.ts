@@ -5,7 +5,6 @@ import { Effect, Result, Schema } from "effect"
 import * as FastCheck from "effect/testing/FastCheck"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 import { assertRoundTrip } from "./helpers.ts"
 
 type Nested = number | ReadonlyArray<Nested>
@@ -97,7 +96,7 @@ describe("round-trip law: parse(print(a)) == a", () => {
 describe("derived codec law: decode(encode(a)) == a", () => {
   it.effect("gen grammar with optional and repeated bindings", () =>
     Effect.sync(() => {
-      const codec = GrammarSchema.codec(endpoint)
+      const codec = Grammar.codec(endpoint)
       FastCheck.assert(
         FastCheck.property(endpointArb, (value) => {
           const text = Result.getOrThrow(Schema.encodeResult(codec)(value))
@@ -108,7 +107,7 @@ describe("derived codec law: decode(encode(a)) == a", () => {
 
   it.effect("a length dependency agrees with checked printing", () =>
     Effect.sync(() => {
-      const codec = GrammarSchema.codec(netstring)
+      const codec = Grammar.codec(netstring)
       FastCheck.assert(
         FastCheck.property(FastCheck.nat(8), FastCheck.string({ maxLength: 8 }), (length, payload) => {
           const consistent = length === payload.length

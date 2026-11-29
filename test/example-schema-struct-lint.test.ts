@@ -49,7 +49,7 @@ describe("example schemas derive their object structure", () => {
         Effect.gen(function*() {
           const result = yield* lint(`import { Schema } from "effect"\n${snippet}`)
           expect(result.status).toBe(1)
-          expect(result.output).toContain("Grammar.gen and GrammarSchema.codec")
+          expect(result.output).toContain("Grammar.gen and Grammar.codec")
           expect(result.output).toContain("Schema.toType")
         }))
     }
@@ -81,9 +81,8 @@ const value = Schema.toType(codec)`,
         `import { Schema } from "effect"; function example(Schema) { return Schema.Struct({}) }`,
         `import { Schema } from "effect"; const text = "Schema.Struct({})" // Schema.Struct({})`,
         `import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 const grammar = Grammar.gen(function*() { const value = yield* Grammar.integer; return { value } })
-const codec = GrammarSchema.codec(grammar)`,
+const codec = Grammar.codec(grammar)`,
       ]
     ) {
       it.effect(`allows derived structures and unrelated schemas: ${code}`, () =>

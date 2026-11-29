@@ -1,5 +1,4 @@
 import * as Grammar from "../../src/index.ts"
-import * as GrammarSchema from "../../src/schema.ts"
 
 const pair = Grammar.gen(function*() {
   const key = yield* Grammar.regex(/[^=&]+/, "param key")
@@ -25,4 +24,4 @@ export const dsn = Grammar.gen(function*() {
   return { user, password, host, port, database, params }
 })
 
-export const Dsn = GrammarSchema.codec(dsn, { identifier: "Dsn" })
+export const Dsn = Grammar.codec(dsn, { identifier: "Dsn" })

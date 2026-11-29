@@ -2,15 +2,9 @@ import { Predicate, Result, Schema } from "effect"
 
 import { countExpr, filter, label, transform, transformNode, transformOrFail } from "./combinators.ts"
 import { type Grammar as CoreGrammar, isCount, make, type Ref, type Value } from "./core.ts"
-import { exceptionMessage, ParseError, PrintError } from "./errors.ts"
-import { fromByteString, hex, nonByte, toByteString } from "./internal/bytes.ts"
-import { prefixedBy } from "./internal/prefixed.ts"
-import { catchResult } from "./internal/runtime.ts"
-import { codecWith } from "./internal/schema.ts"
-import { parseDomain } from "./parse.ts"
-import { printDomain, printUncheckedDomain } from "./print.ts"
+import { fromByteString, hex, toByteString } from "./internal/bytes.ts"
 
-export type Grammar<A> = CoreGrammar<A, "bytes">
+type Grammar<A> = CoreGrammar<A, "bytes">
 
 export { hex } from "./internal/bytes.ts"
 
@@ -39,17 +33,16 @@ export const int64Schema = Schema.BigInt.check(
 )
 
 export const bytes = (count: Ref<number> | number): Grammar<Uint8Array> =>
-  make({ _tag: "Take", count: countExpr(count, "bytes") })
-
-export const lengthPrefixed = (length: Grammar<number>): Grammar<Uint8Array> =>
-  prefixedBy(length, bytes, Schema.Uint8Array)
+  make({ _tag: "Take", count: countExpr(count, "bytes"), domain: "bytes" })
 
 export const literal = (...values: ReadonlyArray<number>): Grammar<void> => {
   if (values.some((value) => !Schema.is(uintSchema(8))(value))) {
     throw new RangeError(`literal: expected bytes, got ${values.join(", ")}`)
   }
   const name = values.map((value) => `0x${hex(Uint8Array.of(value))}`).join(" ")
-  return make<void, "bytes">({ _tag: "Literal", value: toByteString(Uint8Array.from(values)) }).pipe(label(name))
+  return make<void, "bytes">({ _tag: "Literal", value: toByteString(Uint8Array.from(values)), domain: "bytes" }).pipe(
+    label(name),
+  )
 }
 
 export const ascii = (inner: Grammar<Uint8Array>): Grammar<string> =>
@@ -158,7 +151,9 @@ export const float32le = float(4, "float32le", true)
 export const float64le = float(8, "float64le", true)
 
 const leb128 = (name: string): Grammar<string> =>
-  make<string, "bytes">({ _tag: "Regex", source: /[\x80-\xff]*[\0-\x7f]/.source, flags: "" }).pipe(label(name))
+  make<string, "bytes">({ _tag: "Regex", source: /[\x80-\xff]*[\0-\x7f]/.source, flags: "", domain: "bytes" }).pipe(
+    label(name),
+  )
 
 const fromLeb128 = (binary: string): number => {
   let value = 0
@@ -258,38 +253,3 @@ export const bits = <const Layout extends BitLayout>(layout: Layout): Grammar<Bi
     }),
   )
 }
-
-export const parse = <A>(grammar: Grammar<A>, input: Uint8Array): Result.Result<A, ParseError> =>
-  Result.flatMap(
-    catchResult(
-      () => Result.succeed(toByteString(input)),
-      (error) =>
-        new ParseError({
-          pos: 0,
-          line: undefined,
-          column: undefined,
-          expected: [`readable bytes: ${exceptionMessage(error)}`],
-          found: undefined,
-        }),
-    ),
-    (binary) => parseDomain(grammar, binary, "bytes"),
-  )
-
-const toByteResult = (
-  value: Value,
-  printed: Result.Result<string, PrintError>,
-): Result.Result<Uint8Array, PrintError> =>
-  Result.flatMap(printed, (binary) =>
-    nonByte.test(binary)
-      ? Result.fail(
-        new PrintError({ issue: { _tag: "InvalidValue", expected: "only bytes to be printed", actual: value } }),
-      )
-      : Result.succeed(fromByteString(binary)))
-
-export const print = <A>(grammar: Grammar<A>, value: A): Result.Result<Uint8Array, PrintError> =>
-  toByteResult(value, printDomain(grammar, value, "bytes"))
-
-export const printUnchecked = <A>(grammar: Grammar<A>, value: A): Result.Result<Uint8Array, PrintError> =>
-  toByteResult(value, printUncheckedDomain(grammar, value, "bytes"))
-
-export const codec = codecWith(Schema.Uint8Array, "bytes", parse, print)

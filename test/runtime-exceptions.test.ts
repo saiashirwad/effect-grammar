@@ -5,7 +5,6 @@ import { Effect, Equal, Hash, Result, Schema, SchemaIssue } from "effect"
 
 import * as B from "../src/binary.ts"
 import * as G from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 import { parseFail, printFail } from "./helpers.ts"
 
 const wrappers = <A, D extends G.Domain>(grammar: G.Grammar<A, D>): ReadonlyArray<G.Grammar<A, D>> => [
@@ -189,7 +188,7 @@ describe("operational exceptions", () => {
           throw new Error("schema element failed")
         },
       })
-      const codec = GrammarSchema.codec(grammar, Schema.Unknown)
+      const codec = G.codec(grammar, Schema.Unknown)
       const error = yield* Effect.flip(Schema.encodeEffect(codec)({ items: values }))
       assert.match(SchemaIssue.makeFormatterDefault()(error.issue), /\["items"\]\[1\]/)
       assert.match(SchemaIssue.makeFormatterDefault()(error.issue), /schema element failed/)
@@ -285,8 +284,8 @@ describe("binary operational diagnostics", () => {
         }),
       )
       const bytes = Uint8Array.of(10)
-      const parsed = B.parse(grammar, bytes)
-      const printed = B.print(grammar, 10)
+      const parsed = G.parse(grammar, bytes)
+      const printed = G.print(grammar, 10)
       assert.ok(Result.isFailure(parsed))
       assert.ok(Result.isFailure(printed))
       const issue = printed.failure.issue
@@ -297,11 +296,11 @@ describe("binary operational diagnostics", () => {
       }
       assert.match(printed.failure.message, /prints as <0a>.*byte 1:/)
       assert.doesNotMatch(printed.failure.message, /line|column|\\n/)
-      const local = B.printUnchecked(G.choice([grammar], { print: "roundTrip" }), 10)
+      const local = G.printUnchecked(G.choice([grammar], { print: "roundTrip" }), 10)
       assert.ok(Result.isFailure(local))
       assert.match(local.failure.message, /prints as <0a>.*byte 1:/)
       const lossy = B.uint8.pipe(G.transform({ decode: (value) => value + 1, encode: (value: number) => value }))
-      const mismatch = B.print(lossy, 255)
+      const mismatch = G.print(lossy, 255)
       assert.ok(Result.isFailure(mismatch))
       assert.match(mismatch.failure.message, /prints as <ff>, which reads back as 256/)
     }))
@@ -329,7 +328,7 @@ describe("binary operational diagnostics", () => {
         return { length, payload }
       })
       const value = { length: 2, payload: { kind: "tagged", bytes: Uint8Array.of(65, 66) } }
-      for (const print of [B.print, B.printUnchecked]) {
+      for (const print of [G.print, G.printUnchecked]) {
         assert.deepEqual(Result.getOrThrow(print(grammar, value)), Uint8Array.of(2, 255, 65, 66))
       }
     }))
@@ -343,7 +342,7 @@ describe("binary operational diagnostics", () => {
         }),
       )
       const grammar = G.struct({ payload: G.choice([item], { print: "roundTrip" }) })
-      const codec = B.codec(grammar, Schema.Unknown)
+      const codec = G.codec(grammar, Schema.Unknown)
       const error = yield* Effect.flip(Schema.encodeEffect(codec)({ payload: 10 }))
       const message = SchemaIssue.makeFormatterDefault()(error.issue)
       assert.match(message, /\["payload"\]/)
@@ -364,8 +363,8 @@ describe("binary operational diagnostics", () => {
         }),
       )
       for (const grammar of wrappers(broken)) {
-        const parsed = B.parse(grammar, Uint8Array.of(0xff))
-        const printed = B.print(grammar, 1)
+        const parsed = G.parse(grammar, Uint8Array.of(0xff))
+        const printed = G.print(grammar, 1)
         assert.ok(Result.isFailure(parsed))
         assert.ok(Result.isFailure(printed))
         assert.match(parsed.failure.message, /byte 1: .*binary decode failed/)
@@ -374,11 +373,11 @@ describe("binary operational diagnostics", () => {
       const lazy = G.suspend<number, "bytes">(() => {
         throw new Error("binary thunk failed")
       })
-      assert.ok(Result.isFailure(B.parse(lazy, Uint8Array.of(1))))
-      assert.ok(Result.isFailure(B.print(lazy, 1)))
+      assert.ok(Result.isFailure(G.parse(lazy, Uint8Array.of(1))))
+      assert.ok(Result.isFailure(G.print(lazy, 1)))
       const equality = B.uint8.pipe(G.transform({ decode: () => new ThrowingEquality(), encode: () => 1 }))
       for (const grammar of [equality, G.choice([equality], { print: "roundTrip" })]) {
-        const printed = B.print(grammar, new ThrowingEquality())
+        const printed = G.print(grammar, new ThrowingEquality())
         assert.ok(Result.isFailure(printed))
         assert.match(printed.failure.message, /equality failed/)
       }
@@ -388,7 +387,7 @@ describe("binary operational diagnostics", () => {
           throw new Error("byte element failed")
         },
       })
-      const printed = B.print(B.uint8.pipe(G.many()), values)
+      const printed = G.print(B.uint8.pipe(G.many()), values)
       assert.ok(Result.isFailure(printed))
       assert.match(printed.failure.message, /^\[0\]: .*byte element failed/)
       const unreadable = new Proxy(Uint8Array.of(1), {
@@ -396,7 +395,7 @@ describe("binary operational diagnostics", () => {
           throw new Error("byte input failed")
         },
       })
-      const parsed = B.parse(B.uint8, unreadable)
+      const parsed = G.parse(B.uint8, unreadable)
       assert.ok(Result.isFailure(parsed))
       assert.match(parsed.failure.message, /byte 0: .*byte input failed/)
     }))

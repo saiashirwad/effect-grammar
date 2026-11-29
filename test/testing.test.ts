@@ -6,13 +6,7 @@ import * as FastCheck from "effect/testing/FastCheck"
 
 import * as B from "../src/binary.ts"
 import * as G from "../src/index.ts"
-import {
-  assertParsePrintCanonical,
-  assertPrintParse,
-  Binary,
-  checkCanonicalization,
-  checkPrintParse,
-} from "../src/testing.ts"
+import { assertParsePrintCanonical, assertPrintParse, checkCanonicalization, checkPrintParse } from "../src/testing.ts"
 import { hashed, plain, wrong } from "./helpers.ts"
 
 const canonical = G.integer.pipe(G.between(G.spaces, G.spaces))
@@ -59,9 +53,9 @@ describe("checkCanonicalization", () => {
 describe("binary laws", () => {
   it.effect("canonicalizes noncanonical varuint bytes and compares byte contents", () =>
     Effect.sync(() => {
-      assert.deepEqual(Binary.assertParsePrintCanonical(B.varuint, Uint8Array.of(0x81, 0)), Uint8Array.of(1))
-      Binary.checkPrintParse(B.varuint, FastCheck.integer({ min: 0, max: 16383 }))
-      Binary.checkCanonicalization(
+      assert.deepEqual(assertParsePrintCanonical(B.varuint, Uint8Array.of(0x81, 0)), Uint8Array.of(1))
+      checkPrintParse(B.varuint, FastCheck.integer({ min: 0, max: 16383 }))
+      checkCanonicalization(
         B.varuint,
         FastCheck.integer({ min: 0, max: 127 }).map((n) => Uint8Array.of(n | 0x80, 0)),
       )
@@ -71,23 +65,23 @@ describe("binary laws", () => {
     Effect.sync(() => {
       const lossy = B.uint8.pipe(G.transform({ decode: (n) => n + 1, encode: (n: number) => n }))
       assert.throws(
-        () => Binary.assertParsePrintCanonical(lossy, Uint8Array.of(0x0a)),
+        () => assertParsePrintCanonical(lossy, Uint8Array.of(0x0a)),
         /canonicalization changed the value[\s\S]*hex\[0a\][\s\S]*hex\[0b\]/,
       )
-      assert.throws(() => Binary.assertPrintParse(lossy, 10), /hex\[0a\] reads back as 11/)
-      assert.throws(() => Binary.assertParsePrintCanonical(B.uint16, Uint8Array.of(0xff)), /parse failed for hex\[ff\]/)
+      assert.throws(() => assertPrintParse(lossy, 10), /hex\[0a\] reads back as 11/)
+      assert.throws(() => assertParsePrintCanonical(B.uint16, Uint8Array.of(0xff)), /parse failed for hex\[ff\]/)
     }))
 
   it.effect("round-trips nested binary products with byte delimiters and neutral sides", () =>
     Effect.sync(() => {
       const nested = G.struct({
-        entries: G.tuple(B.varuint, B.lengthPrefixed(B.uint8)).pipe(G.countPrefixed(B.uint8)),
+        entries: G.tuple(B.varuint, G.lengthPrefixed(B.uint8)).pipe(G.countPrefixed(B.uint8)),
         end: G.struct({ code: B.uint8.pipe(G.prefix(B.literal(0xaa)), G.suffix(G.empty)) }),
       })
       const value = { entries: [[1, Uint8Array.of(2, 3)]] as const, end: { code: 4 } }
-      Binary.assertPrintParse(nested, value)
+      assertPrintParse(nested, value)
       assert.deepEqual(
-        Binary.assertParsePrintCanonical(nested, Uint8Array.of(1, 0x81, 0, 2, 2, 3, 0xaa, 4)),
+        assertParsePrintCanonical(nested, Uint8Array.of(1, 0x81, 0, 2, 2, 3, 0xaa, 4)),
         Uint8Array.of(1, 1, 2, 2, 3, 0xaa, 4),
       )
     }))

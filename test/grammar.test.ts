@@ -4,7 +4,6 @@ import { describe, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 import { assertRoundTrip, parseFail, parseOk, printFail, printOk } from "./helpers.ts"
 
 const G = Grammar
@@ -1004,7 +1003,7 @@ describe("codec", () => {
     const n = yield* G.integer
     return { name, n }
   })
-  const Pair = GrammarSchema.codec(
+  const Pair = Grammar.codec(
     pair,
     Schema.Struct({
       name: Schema.String,

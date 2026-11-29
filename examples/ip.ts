@@ -1,7 +1,6 @@
 import { Console, Effect, Schema, SchemaIssue } from "effect"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 const octet = Grammar.regex(/\d{1,3}/, "octet").pipe(
   Grammar.transform({
@@ -18,7 +17,7 @@ const ip = Grammar.tuple(
   octet.pipe(Grammar.prefix(".")),
 )
 
-const Ip = GrammarSchema.codec(ip, { identifier: "IpAddress" })
+const Ip = Grammar.codec(ip, { identifier: "IpAddress" })
 
 const decode = Schema.decodeEffect(Ip)
 const encode = Schema.encodeEffect(Ip)

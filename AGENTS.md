@@ -2,8 +2,8 @@
 
 - **Derive grammar-owned structure in examples.**
   - In `examples/`, define object structure with `Grammar.gen`, then derive
-    codecs with `GrammarSchema.codec` and value schemas with `Schema.toType`. Do
-    not restate it with Effect `Schema.Struct`.
+    codecs with `Grammar.codec` and value schemas with `Schema.toType`. Do not
+    restate it with Effect `Schema.Struct`.
   - **Enforcement:** `anti-slop/no-example-schema-struct` in `oxlint.config.ts`,
     exercised by `test/example-schema-struct-lint.test.ts`; `pnpm check` runs
     lint and tests, as does CI.

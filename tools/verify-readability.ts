@@ -8,8 +8,15 @@ import type { ParseError, PrintError } from "../src/errors.ts"
 
 interface Modules {
   readonly grammar: typeof import("../src/index.ts")
-  readonly binary: typeof import("../src/binary.ts")
-  readonly adapter: typeof import("../src/schema.ts")
+  /** A baseline from before the polymorphic runners also has byte runners and `lengthPrefixed` here. */
+  readonly binary: typeof import("../src/binary.ts") & {
+    readonly parse?: Runners<Uint8Array, "bytes">["parse"]
+    readonly print?: Runners<Uint8Array, "bytes">["print"]
+    readonly printUnchecked?: Runners<Uint8Array, "bytes">["printUnchecked"]
+    readonly lengthPrefixed?: (length: Grammar<number, "bytes">) => Grammar<Uint8Array, "bytes">
+  }
+  /** Where `codec` lives: `src/schema.ts` in an older baseline, the root otherwise. */
+  readonly adapter: Pick<typeof import("../src/index.ts"), "codec">
   readonly json: typeof import("../examples/grammars/json.ts").jsonValue
 }
 
@@ -18,6 +25,12 @@ interface Runners<Input, D extends "text" | "bytes"> {
   readonly print: <A>(grammar: Grammar<A, D>, value: A) => Result.Result<Input, PrintError>
   readonly printUnchecked: <A>(grammar: Grammar<A, D>, value: A) => Result.Result<Input, PrintError>
 }
+
+const rootByteRunners = (grammar: Modules["grammar"]): Runners<Uint8Array, "bytes"> => ({
+  parse: (bytesGrammar, input) => grammar.parse(bytesGrammar, input),
+  print: (bytesGrammar, value) => grammar.print(bytesGrammar, value),
+  printUnchecked: (bytesGrammar, value) => grammar.printUnchecked(bytesGrammar, value),
+})
 
 const baseline = process.argv[2]
 assert.ok(baseline, "usage: node tools/verify-readability.ts <baseline-worktree>")
@@ -28,9 +41,15 @@ const load = (root: string): Effect.Effect<Modules, Error> => {
   return Effect.all({
     grammar: module<Modules["grammar"]>("src/index.ts"),
     binary: module<Modules["binary"]>("src/binary.ts"),
-    adapter: module<Modules["adapter"]>("src/schema.ts"),
+    adapter: module<Modules["adapter"]>("src/schema.ts").pipe(
+      Effect.orElseSucceed(() => undefined),
+    ),
     json: module<typeof import("../examples/grammars/json.ts")>("examples/grammars/json.ts"),
-  }).pipe(Effect.map(({ json, ...modules }) => ({ ...modules, json: json.jsonValue })))
+  }).pipe(Effect.map(({ json, adapter, ...modules }) => ({
+    ...modules,
+    adapter: adapter ?? modules.grammar,
+    json: json.jsonValue,
+  })))
 }
 
 const serialize = <A>(value: A): string =>
@@ -115,12 +134,16 @@ const exercise = ({ grammar: G, binary: B, adapter, json }: Modules, before: boo
     inputs: ReadonlyArray<string>,
     values: ReadonlyArray<NoInfer<A>>,
   ) => check(name, grammar, inputs, values, G)
+  const byteRunners: Runners<Uint8Array, "bytes"> = B.parse === undefined
+    // SAFETY: the root runners accept bytes for a bytes grammar.
+    ? rootByteRunners(G)
+    : { parse: B.parse, print: B.print!, printUnchecked: B.printUnchecked! }
   const bytes = <A>(
     name: string,
     grammar: Grammar<A, "bytes">,
     inputs: ReadonlyArray<Uint8Array>,
     values: ReadonlyArray<NoInfer<A>>,
-  ) => check(name, grammar, inputs, values, B)
+  ) => check(name, grammar, inputs, values, byteRunners)
 
   let builds = 0
   const packet = G.gen(function*() {
@@ -170,7 +193,7 @@ const exercise = ({ grammar: G, binary: B, adapter, json }: Modules, before: boo
   const textCodec = adapter.codec(G.integer, Schema.Int)
   records.push(["schema decode", Schema.decodeSync(textCodec)("007")])
   records.push(["schema encode", Schema.encodeSync(textCodec)(7)])
-  const message = B.lengthPrefixed(B.uint8).pipe(B.utf8, G.countPrefixed(B.uint8))
+  const message = (B.lengthPrefixed ?? G.lengthPrefixed)(B.uint8).pipe(B.utf8, G.countPrefixed(B.uint8))
   bytes("utf8 counts", message, [Uint8Array.of(2, 3, 0xe2, 0x82, 0xac, 2, 0x79, 0x6f)], [
     ["€", "yo"],
     [],

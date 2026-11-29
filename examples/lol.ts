@@ -1,7 +1,6 @@
 import { Console, Effect, Result, Schema } from "effect"
 
 import * as G from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))
 
@@ -47,7 +46,7 @@ const frame = G.gen(function*() {
   return { h, body }
 })
 
-const Frame = GrammarSchema.codec(frame, { identifier: "Frame" })
+const Frame = G.codec(frame, { identifier: "Frame" })
 
 Effect.gen(function*() {
   yield* Console.log("parse   :", show(G.parse(frame, "raw:5#hello")))

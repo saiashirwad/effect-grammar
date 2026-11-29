@@ -28,7 +28,6 @@ derive an Effect `Schema` codec from it.
 ```ts
 import { Schema } from "effect"
 import * as G from "effect-grammar"
-import * as GrammarSchema from "effect-grammar/Schema"
 
 const endpoint = G.gen(function*() {
   yield* G.literal("https://")
@@ -38,7 +37,7 @@ const endpoint = G.gen(function*() {
   return { host, port }
 })
 
-const Endpoint = GrammarSchema.codec(endpoint)
+const Endpoint = G.codec(endpoint)
 // Schema.Codec<{ host: string; port: number }, string>
 
 Schema.decodeSync(Endpoint)("https://effect.website:443")
@@ -127,7 +126,7 @@ G.print(netstring, { length: 3, payload: "hello" })
 ```
 
 This text variant of a netstring counts JavaScript UTF-16 code units, not
-encoded bytes. Use `Binary` for byte-oriented formats.
+encoded bytes. Use `effect-grammar/Binary` for byte-oriented formats.
 
 Printing verifies the dependency but does not compute it. To have the printer
 compute the length automatically, wrap the payload in `G.lengthPrefixed`:
@@ -169,37 +168,41 @@ Shared combinators from the `effect-grammar` root work on both text and bytes.
 import * as G from "effect-grammar"
 import * as Binary from "effect-grammar/Binary"
 
-const strings = Binary.lengthPrefixed(Binary.uint8).pipe(
+const strings = G.lengthPrefixed(Binary.uint8).pipe(
   Binary.utf8,
   G.countPrefixed(Binary.uint8),
 )
 
-Binary.print(strings, ["€", "yo"])
+G.print(strings, ["€", "yo"])
 // Success: bytes 02 03 e2 82 ac 02 79 6f
 ```
 
 The first byte counts the array items. The following prefixes count encoded
 UTF-8 bytes, so `"€"` takes 3 bytes.
 
-`Binary.bytes(size)` checks a supplied size. `Binary.lengthPrefixed` computes
-the encoded byte length when printing.
+`Binary.bytes(size)` checks a supplied size. `G.lengthPrefixed` computes the
+encoded byte length when printing.
 
-Types keep text and byte grammars separate in runners and codecs.
-`G.literal(":")` introduces text syntax. Use `G.suffix(Binary.literal(0))` for
-explicit byte delimiters. `G.empty` is neutral and works in both domains.
+The root runners and `G.codec` follow the grammar's domain. A bytes grammar
+parses and prints `Uint8Array`, and its codec encodes to `Uint8Array`. A neutral
+grammar parses from whichever input it is given and prints text. Types keep text
+and byte grammars separate, and a grammar that mixes both throws at
+construction. `G.literal(":")` introduces text syntax. Use
+`G.suffix(Binary.literal(0))` for explicit byte delimiters. `G.empty` is neutral
+and works in both domains.
 
 ## Useful combinators
 
-| Operation      | Text                                       | Bytes                                                   |
-| -------------- | ------------------------------------------ | ------------------------------------------------------- |
-| Structure      | `G.struct`, `G.tuple`, `G.gen`             | Shared `G` combinators                                  |
-| Alternation    | `G.choice`, `G.taggedChoice`, `G.optional` | Shared `G` combinators                                  |
-| Repetition     | `G.many`, `G.sepBy`, `G.repeat`            | Shared `G` combinators                                  |
-| Fixed syntax   | `G.literal("x")`                           | `Binary.literal(0x78)`                                  |
-| Payload size   | `G.take(size)`                             | `Binary.bytes(size)`                                    |
-| Payload prefix | `G.lengthPrefixed(length)`                 | `Binary.lengthPrefixed(length)`                         |
-| Count prefix   | `G.countPrefixed(count)`                   | Shared `G.countPrefixed`                                |
-| Runners        | `G.parse`, `G.print`, `G.printUnchecked`   | `Binary.parse`, `Binary.print`, `Binary.printUnchecked` |
+| Operation      | Text                                       | Bytes                                    |
+| -------------- | ------------------------------------------ | ---------------------------------------- |
+| Structure      | `G.struct`, `G.tuple`, `G.gen`             | Shared `G` combinators                   |
+| Alternation    | `G.choice`, `G.taggedChoice`, `G.optional` | Shared `G` combinators                   |
+| Repetition     | `G.many`, `G.sepBy`, `G.repeat`            | Shared `G` combinators                   |
+| Fixed syntax   | `G.literal("x")`                           | `Binary.literal(0x78)`                   |
+| Payload size   | `G.take(size)`                             | `Binary.bytes(size)`                     |
+| Payload prefix | `G.lengthPrefixed(length)`                 | `G.lengthPrefixed(length)`               |
+| Count prefix   | `G.countPrefixed(count)`                   | Shared `G.countPrefixed`                 |
+| Runners        | `G.parse`, `G.print`, `G.printUnchecked`   | `G.parse`, `G.print`, `G.printUnchecked` |
 
 ## Checked printing
 
@@ -239,10 +242,10 @@ enforces local constraints like regular expressions, lengths, and filters.
 
 ## Schema codecs
 
-- `GrammarSchema.codec(grammar)` returns a `Schema.Codec<A, string>`.
-- `Binary.codec(grammar)` returns a `Schema.Codec<A, Uint8Array>`.
+- `G.codec(grammar)` returns a `Schema.Codec<A, string>` for a text grammar and
+  a `Schema.Codec<A, Uint8Array>` for a bytes grammar.
 
-Both codecs derive a value schema from the grammar:
+Codecs derive a value schema from the grammar:
 
 - **Decoding** parses the input, then validates the result.
 - **Encoding** validates the value, then prints it with checked printing.
@@ -321,7 +324,7 @@ use Schema transformations and services. The grammar's values must match the
 target's encoded side:
 
 ```ts
-const StrictEndpoint = GrammarSchema.codec(
+const StrictEndpoint = G.codec(
   endpoint,
   Schema.Struct({ host: Schema.NonEmptyString, port: Schema.Int }),
 )
@@ -341,9 +344,8 @@ schema can expand into many paths.
 To manage the cost:
 
 - **Reuse codecs.** Construct them once to avoid repeated derivation.
-- **Supply a target schema.** `GrammarSchema.codec(grammar, target)` and
-  `Binary.codec(grammar, target)` bypass automatic derivation. The target must
-  supply the value constraints you need.
+- **Supply a target schema.** `G.codec(grammar, target)` bypasses automatic
+  derivation. The target must supply the value constraints you need.
 
 An explicit target does not remove parser or printer recursion costs. It also
 does not guarantee cheap target-schema validation.
@@ -374,7 +376,8 @@ Testing.assertParsePrintCanonical(G.integer, "007")
 - `assertPrintParse` checks a single value.
 - `checkCanonicalization` tests accepted inputs for value preservation and
   idempotent canonical output.
-- `Testing.Binary` provides the same helpers for byte grammars.
+- The helpers work on text and bytes grammars. A bytes grammar takes and returns
+  `Uint8Array`.
 
 These helpers use `printUnchecked` so failures provide targeted messages instead
 of failing at the printer's final check.
@@ -400,13 +403,10 @@ An empty issues list does not prove all inputs parse or all values print.
 
 ## Exports
 
-- `effect-grammar` – Shared structural combinators, text terminals, `parse`,
-  `print`, `printUnchecked`, `diagnose`.
-- `effect-grammar/Binary` – Byte terminals, binary runners, integer and bit
-  schemas, text encodings, and binary Schema `codec`.
-- `effect-grammar/Schema` – The text `codec` adapter for Effect Schema.
-- `effect-grammar/Text` – Re-exports everything in the root plus the text Schema
-  `codec`.
+- `effect-grammar` – Combinators, text terminals, domain-polymorphic `parse`,
+  `print`, `printUnchecked`, `codec`, `lengthPrefixed`, `diagnose`.
+- `effect-grammar/Binary` – Byte terminals, integer and bit schemas, and text
+  encodings.
 - `effect-grammar/testing` – Round-trip law assertions and properties for text
   and bytes.
 

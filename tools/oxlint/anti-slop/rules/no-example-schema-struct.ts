@@ -24,7 +24,7 @@ export const noExampleSchemaStructRule = defineRule({
     type: "problem",
     docs: { description: "Keep example object structure in the grammar, not a parallel Effect Schema.Struct." },
     messages: {
-      derive: "Do not restate example grammar structure with Effect Schema.Struct. Use Grammar.gen and GrammarSchema.codec; use Schema.toType on the derived codec when a value schema is needed. Semantic scalar targets, Schema.Record and external API Schema.Union remain supported.",
+      derive: "Do not restate example grammar structure with Effect Schema.Struct. Use Grammar.gen and Grammar.codec; use Schema.toType on the derived codec when a value schema is needed. Semantic scalar targets, Schema.Record and external API Schema.Union remain supported.",
     },
   },
   create(context) {

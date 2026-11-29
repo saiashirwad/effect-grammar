@@ -80,20 +80,20 @@ const packetValue = {
   payload: Uint8Array.from({ length: 1024 }, (_, index) => index % 256),
 }
 const packetInput = Uint8Array.from([0x45, 0x47, 0, 0, 0, 42, 4, 0, ...packetValue.payload])
-assert.deepEqual(Result.getOrThrow(Binary.parse(packet, packetInput)), packetValue)
-for (const print of [Binary.print, Binary.printUnchecked]) {
+assert.deepEqual(Result.getOrThrow(Grammar.parse(packet, packetInput)), packetValue)
+for (const print of [Grammar.print, Grammar.printUnchecked]) {
   const output = Result.getOrThrow(print(packet, packetValue))
   assert.deepEqual(output, packetInput)
-  assert.deepEqual(Result.getOrThrow(Binary.parse(packet, output)), packetValue)
+  assert.deepEqual(Result.getOrThrow(Grammar.parse(packet, output)), packetValue)
 }
 
 const fixtures = [
   ...textFixtures,
   {
     name: `binary packet (${packetInput.length} bytes)`,
-    parse: () => Binary.parse(packet, packetInput),
-    print: () => Binary.print(packet, packetValue),
-    printUnchecked: () => Binary.printUnchecked(packet, packetValue),
+    parse: () => Grammar.parse(packet, packetInput),
+    print: () => Grammar.print(packet, packetValue),
+    printUnchecked: () => Grammar.printUnchecked(packet, packetValue),
   },
 ]
 

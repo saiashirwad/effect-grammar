@@ -3,6 +3,7 @@ import { Equal, Result, Schema } from "effect"
 import {
   as,
   choice,
+  countExpr,
   dispatch,
   empty,
   filter,
@@ -11,16 +12,25 @@ import {
   regex,
   repeat,
   suffix,
-  take,
   toGrammar,
   transform,
   transformNode,
   trivia,
 } from "./combinators.ts"
-import type { AnyGrammar, Domain, DomainOf, Grammar, MatchKey, Type, Value } from "./core.ts"
+import {
+  type AnyGrammar,
+  type Domain,
+  type DomainOf,
+  domainOf,
+  type Grammar,
+  make,
+  type MatchKey,
+  type Ref,
+  type Type,
+  type Value,
+} from "./core.ts"
 import { constantSchema } from "./internal/derive.ts"
 import { sequence } from "./internal/generator.ts"
-import { prefixedBy } from "./internal/prefixed.ts"
 
 type Entries = ReadonlyArray<readonly [MatchKey, AnyGrammar]>
 
@@ -79,7 +89,29 @@ export const defaulted = <A>(value: A) => <D extends Domain>(inner: Grammar<A | 
     }),
   )
 
-export const lengthPrefixed = (length: Grammar<number>): Grammar<string> => prefixedBy(length, take, Schema.String)
+type Body<D extends Domain> = [D] extends ["bytes"] ? Uint8Array : string
+
+/** Reads a length, then that many characters in text or bytes in binary. */
+export function lengthPrefixed<D extends Domain>(length: Grammar<number, D>): Grammar<Body<D>, D>
+export function lengthPrefixed(length: Grammar<number, Domain>): AnyGrammar {
+  type Packed = string | Uint8Array
+  // SAFETY: the schema matches the body the length grammar's domain produces.
+  const to = (domainOf(length) === "bytes" ? Schema.Uint8Array : Schema.String) as Schema.Schema<Packed>
+  return gen(function*() {
+    const size = yield* length
+    // The take is neutral: the length grammar's domain decides between characters and bytes.
+    const take = make<Packed, Domain>({ _tag: "Take", count: countExpr(size, "lengthPrefixed"), domain: undefined })
+    // SAFETY: a body has a length, so it is not void and yielding it binds a Ref<Packed>.
+    const body = (yield* take) as Ref<Packed>
+    return { size, body }
+  }).pipe(
+    transform({
+      to,
+      decode: ({ body }) => body,
+      encode: (body: Packed) => ({ size: body.length, body }),
+    }),
+  )
+}
 
 export const countPrefixed =
   <C extends Domain>(count: Grammar<number, C>) =>

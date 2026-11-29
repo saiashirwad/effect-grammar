@@ -1,7 +1,6 @@
 import { Console, Effect, Iterable, Result, Schema, SchemaIssue } from "effect"
 
 import * as Grammar from "../src/index.ts"
-import * as GrammarSchema from "../src/schema.ts"
 
 type QualifierValue = Grammar.Type<typeof qualifierValue>
 type Term = Grammar.Type<typeof termWord> | Grammar.Type<typeof termQuoted>
@@ -233,7 +232,7 @@ const qualifierIssues = (node: Qualifier): ReadonlyArray<Schema.FilterIssue> => 
   })
 }
 
-const ValidGithubQuery = GrammarSchema.codec(
+const ValidGithubQuery = Grammar.codec(
   query.pipe(Grammar.between(Grammar.trivia, Grammar.trivia)),
   { identifier: "GithubQuery" },
 ).check(

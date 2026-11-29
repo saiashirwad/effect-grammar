@@ -15,7 +15,7 @@ const header = G.gen(function*() {
 
 const label = B.uint8.pipe(
   G.filter((length: number) => length >= 1 && length <= 63, "label length"),
-  B.lengthPrefixed,
+  G.lengthPrefixed,
   B.ascii,
 )
 
@@ -31,8 +31,8 @@ const query = G.gen(function*() {
   return { header: head, questions }
 })
 
-export const HeaderFromUint8Array = B.codec(header, { identifier: "DnsHeader" })
-export const QueryFromUint8Array = B.codec(query, { identifier: "DnsQuery" })
+export const HeaderFromUint8Array = G.codec(header, { identifier: "DnsHeader" })
+export const QueryFromUint8Array = G.codec(query, { identifier: "DnsQuery" })
 
 const formatIssue = SchemaIssue.makeFormatterDefault()
 
