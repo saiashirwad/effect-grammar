@@ -16,6 +16,8 @@ const nested: Grammar.Grammar<Nested> = Grammar.suspend(() =>
       Grammar.sepBy(Grammar.symbol(",")),
       Grammar.between(Grammar.symbol("["), Grammar.symbol("]")),
       Grammar.transform({
+        // SAFETY: the callbacks pass the value through; the filter below checks it is an array.
+        to: Schema.Unknown as Schema.Schema<Nested>,
         decode: (a): Nested => a,
         // SAFETY: `sepBy` yields an array and `encode` only runs on values that passed the `Array.isArray` filter.
         encode: (a) => a as ReadonlyArray<Nested>,

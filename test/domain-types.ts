@@ -148,10 +148,10 @@ G.parse(G.seq(B.literal(1), G.literal("x")), input)
 
 const refined: G.Grammar<1 | 2, "bytes"> = B.uint8.pipe(G.filter((n): n is 1 | 2 => n === 1 || n === 2, "one or two"))
 const filtered: G.Grammar<1 | 2, "bytes"> = refined.pipe(G.filter((n: number) => n > 0, "positive"))
-const transformed: G.Grammar<string, "bytes"> = filtered.pipe(G.transform({ decode: String, encode: (): 1 | 2 => 1 }))
-const fallible: G.Grammar<string, "bytes"> = transformed.pipe(
-  G.transformOrFail({ decode: Result.succeed, encode: Result.succeed }),
+const transformed: G.Grammar<string, "bytes"> = filtered.pipe(
+  G.transform({ to: Schema.String, decode: String, encode: (): 1 | 2 => 1 }),
 )
+const fallible: G.Grammar<string, "bytes"> = transformed.pipe(G.via(Schema.String))
 G.parse(fallible.pipe(G.label("value"), G.skip("1")), input)
 G.parse(B.uint8.pipe(G.many(), G.optional), input)
 G.parse(B.uint8.pipe(G.repeat(2)), input)
@@ -160,7 +160,7 @@ G.parse(G.flag(B.literal(1)), input)
 // @ts-expect-error filters cannot erase the byte domain
 G.parse(filtered, "")
 // @ts-expect-error transformations cannot erase mixed domains
-G.parse(mixedChoice.pipe(G.transform({ decode: String, encode: Number })), input)
+G.parse(mixedChoice.pipe(G.transform({ to: Schema.String, decode: String, encode: Number })), input)
 // @ts-expect-error repetitions cannot erase mixed domains
 G.parse(mixedChoice.pipe(G.many()), input)
 // @ts-expect-error optional cannot erase mixed domains
@@ -229,10 +229,11 @@ const decodedFromIsNumber: Equals<typeof decodedFrom, G.Grammar<number>> = true
 void [declaredIsNumber, decodedFromIsNumber]
 // @ts-expect-error `to` describes the decoded value
 G.integer.pipe(G.transform({ to: Schema.String, decode: (n: number) => n, encode: (n: number) => n }))
-G.integer.pipe(
-  // @ts-expect-error `to` describes the decoded value of transformOrFail too
-  G.transformOrFail({ to: Schema.String, decode: Result.succeed, encode: (n: number) => Result.succeed(n) }),
-)
+// @ts-expect-error `via` takes the schema of the parsed value
+G.integer.pipe(G.via(Schema.String))
+const viaNumber = G.regex(/\d+/).pipe(G.via(Schema.FiniteFromString))
+const viaIsNumber: Equals<typeof viaNumber, G.Grammar<number>> = true
+void viaIsNumber
 
 class Prefix extends Context.Service<Prefix, string>()("test/Prefix") {}
 const prefixed = Schema.Finite.pipe(Schema.decodeTo(

@@ -6,7 +6,6 @@ import {
   countExpr,
   dispatch,
   empty,
-  filter,
   gen,
   literal,
   regex,
@@ -140,5 +139,4 @@ export const integer = regex(/-?\d+/, "integer").pipe(
     },
     encode: String,
   }),
-  filter(Number.isSafeInteger, "integer"),
 )

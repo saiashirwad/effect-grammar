@@ -30,10 +30,9 @@ export {
   take,
   transform,
   type TransformOptions,
-  transformOrFail,
-  type TransformOrFailOptions,
   trivia,
   tuple,
+  via,
 } from "./combinators.ts"
 export type { Domain, Grammar, Ref, Type } from "./core.ts"
 export {

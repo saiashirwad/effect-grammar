@@ -17,11 +17,7 @@ const numberAtom = Grammar.gen(function*() {
 
 const stringAtom = Grammar.gen(function*() {
   const value = yield* Grammar.regex(/"(?:[^"\\]|\\.)*"/, "string").pipe(
-    Grammar.transform({
-      to: Schema.String,
-      decode: Schema.decodeSync(Schema.fromJsonString(Schema.String)),
-      encode: Schema.encodeSync(Schema.fromJsonString(Schema.String)),
-    }),
+    Grammar.via(Schema.fromJsonString(Schema.String)),
   )
   return { kind: "string" as const, value }
 })

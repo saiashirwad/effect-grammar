@@ -279,6 +279,7 @@ describe("gen", () => {
         return p
       }).pipe(
         G.transform({
+          to: Schema.Struct({ first: Schema.Int, second: Schema.Int }),
           decode: ({ a, b }) => ({ first: a, second: b }),
           encode: ({ first, second }) => ({ a: first, b: second }),
         }),
@@ -369,7 +370,7 @@ describe("match", () => {
       assert.deepEqual(parseOk(tagged, "w:ab"), { kind: "word", value: "ab" })
       assert.equal(printOk(tagged, { kind: "word", value: "zz" }), "w:zz")
       assert.equal(printOk(tagged, { kind: "num", value: 5 }), "n:5")
-      assert.match(printFail(tagged, { kind: "num", value: "zz" }).message, /integer/)
+      assert.match(printFail(tagged, { kind: "num", value: "zz" }).message, /expected number/)
     }))
 
   it.effect("branches on a property of a binding", () =>
@@ -716,7 +717,7 @@ describe("sepBy", () => {
 describe("transform / filter", () => {
   it.effect("maps both ways", () =>
     Effect.sync(() => {
-      const g = G.regex(/\d+/, "digits").pipe(G.transform({ decode: Number, encode: String }))
+      const g = G.regex(/\d+/, "digits").pipe(G.transform({ to: Schema.Finite, decode: Number, encode: String }))
       assert.equal(parseOk(g, "12"), 12)
       assert.equal(printOk(g, 12), "12")
     }))
@@ -724,7 +725,7 @@ describe("transform / filter", () => {
   it.effect("filter guards both parse and print", () =>
     Effect.sync(() => {
       const even = G.integer.pipe(
-        G.transform({ decode: (n) => n, encode: (n) => n }),
+        G.transform({ to: Schema.Finite, decode: (n) => n, encode: (n) => n }),
         G.filter((n: number) => n % 2 === 0, "even"),
       )
       assert.deepEqual(parseFail(even, "3").expected, ["even"])
@@ -736,11 +737,12 @@ describe("transform / filter", () => {
       const Num = Schema.Struct({ kind: Schema.Literal("num"), value: Schema.Finite })
       const Word = Schema.Struct({ kind: Schema.Literal("word"), value: Schema.String })
       const num = G.integer.pipe(
-        G.transform({ decode: (value): typeof Num.Type => ({ kind: "num", value }), encode: (n) => n.value }),
+        G.transform({ to: Num, decode: (value): typeof Num.Type => ({ kind: "num", value }), encode: (n) => n.value }),
         G.filter(Schema.is(Num), "a number branch"),
       )
       const w = word.pipe(
         G.transform({
+          to: Word,
           decode: (value): typeof Word.Type => ({ kind: "word", value }),
           encode: (w) => w.value,
         }),
@@ -756,14 +758,20 @@ describe("transform / filter", () => {
   it.effect("schema guards reject on parse when the schema does", () =>
     Effect.sync(() => {
       const Small = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 9 }))
-      const g = G.integer.pipe(G.transform({ decode: (n) => n, encode: (n) => n }), G.filter(Schema.is(Small), "digit"))
+      const g = G.integer.pipe(
+        G.transform({ to: Schema.Finite, decode: (n) => n, encode: (n) => n }),
+        G.filter(Schema.is(Small), "digit"),
+      )
       assert.deepEqual(parseFail(g, "10").expected, ["digit"])
     }))
 
   it.effect("schema guards use an explicit name in parse and print errors", () =>
     Effect.sync(() => {
       const Small = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 9 }))
-      const g = G.integer.pipe(G.transform({ decode: (n) => n, encode: (n) => n }), G.filter(Schema.is(Small), "digit"))
+      const g = G.integer.pipe(
+        G.transform({ to: Schema.Finite, decode: (n) => n, encode: (n) => n }),
+        G.filter(Schema.is(Small), "digit"),
+      )
       assert.equal(parseOk(g, "9"), 9)
       assert.deepEqual(parseFail(g, "10").expected, ["digit"])
       assert.match(printFail(g, 10).message, /digit/)
@@ -776,6 +784,7 @@ describe("transform / filter", () => {
         yield* G.literal(":")
         const chars = yield* G.take(n).pipe(
           G.transform({
+            to: Schema.Array(Schema.String),
             decode: (s: string) => s.split(""),
             encode: (cs) => cs.join(""),
           }),
@@ -791,6 +800,7 @@ describe("transform / filter", () => {
       const value = Symbol.for("effect-grammar/fail")
       const grammar = Grammar.regex(/x/, "x").pipe(
         Grammar.transform({
+          to: Schema.Symbol,
           decode: () => value,
           encode: () => "x",
         }),
@@ -919,6 +929,8 @@ describe("suspend", () => {
           G.sepBy(","),
           G.between("[", "]"),
           G.transform({
+            // SAFETY: the decode and encode callbacks below only pass the value through.
+            to: Schema.Unknown as Schema.Schema<Nested>,
             decode: (a): Nested => a,
             encode: (a): Array<Nested> => {
               if (!Array.isArray(a)) {
@@ -949,7 +961,7 @@ describe("integer", () => {
     Effect.sync(() => {
       assert.equal(parseOk(G.integer, "-42"), -42)
       assert.deepEqual(parseFail(G.integer, "x").expected, ["integer"])
-      assert.deepEqual(parseFail(G.integer, "99999999999999999999").expected, ["integer"])
+      assert.deepEqual(parseFail(G.integer, "99999999999999999999").expected, ["an integer"])
     }))
 
   it.effect("prints and rejects unsafe values", () =>

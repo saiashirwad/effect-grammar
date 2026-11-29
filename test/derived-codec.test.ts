@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect, Result, Schema, SchemaIssue } from "effect"
+import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 
 import * as Binary from "../src/binary.ts"
 import * as G from "../src/index.ts"
@@ -148,19 +148,12 @@ describe("codec(grammar) structure", () => {
       }])
     }))
 
-  it.effect("names the transform that has no output schema and keeps the explicit-target form", () =>
+  it.effect("keeps the explicit-target form", () =>
     Effect.gen(function*() {
       const grammar = G.struct({
         a: G.integer.pipe(G.suffix(",")),
-        b: G.integer.pipe(G.transform({ decode: String, encode: Number })),
+        b: G.integer.pipe(G.transform({ to: Schema.String, decode: String, encode: Number })),
       })
-      assert.throws(
-        () => G.codec(grammar),
-        {
-          message: "codec: the transform of integer at .steps[1] declares no output schema; "
-            + "pass `to` to transform or transformOrFail, or pass a target schema to codec",
-        },
-      )
       const explicit = G.codec(grammar, Schema.Struct({ a: Schema.Int, b: Schema.String }))
       assert.deepEqual(yield* Schema.decodeEffect(explicit)("1,2"), { a: 1, b: "2" })
     }))
@@ -257,11 +250,10 @@ describe("codec(grammar) structure", () => {
           G.suffix(":"),
         )
         const body = yield* G.take(size).pipe(
-          G.transformOrFail({
-            to: Schema.String,
-            decode: (value) => spy(Result.succeed(value)),
-            encode: Result.succeed,
-          }),
+          G.via(Schema.String.pipe(Schema.decodeTo(
+            Schema.String,
+            SchemaTransformation.transform({ decode: spy, encode: spy }),
+          ))),
         )
         return { size, body }
       })
@@ -354,14 +346,17 @@ describe("codec(grammar) custom output schemas", () => {
     Effect.gen(function*() {
       assert.deepEqual(yield* Schema.decodeEffect(nested)("2"), { outer: { n: 6 } })
       const multiple = [{ path: ["outer", "n"], message: "Expected a value that is a multiple of 2" }]
-      assert.deepEqual(yield* failure(Schema.decodeEffect(nested)("1")), multiple)
+      assert.deepEqual(yield* failure(Schema.decodeEffect(nested)("1")), [{
+        path: [],
+        message: "line 1, column 2: expected a value that is a multiple of 2, found end of input",
+      }])
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(nested)({ outer: { n: 3 } })), multiple)
     }))
 
   it.effect("leaves values the encode callback cannot print to checked printing", () =>
     Effect.gen(function*() {
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(nested)({ outer: { n: 4 } })), [
-        { path: ["outer", "n"], message: "expected integer, got 1.3333333333333333" },
+        { path: ["outer", "n"], message: "expected an integer, got 1.3333333333333333" },
       ])
     }))
 
@@ -384,7 +379,7 @@ describe("codec(grammar) custom output schemas", () => {
       }, "small")))
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(small)(9)), [{ path: [], message: "small: boom" }])
       assert.deepEqual(yield* failure(Schema.decodeEffect(small)("9")), [
-        { path: [], message: "line 1, column 2: expected integer: boom, found end of input" },
+        { path: [], message: "line 1, column 2: expected transform: boom, found end of input" },
       ])
     }))
 })

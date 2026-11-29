@@ -1,4 +1,4 @@
-import { Predicate, Result, Schema } from "effect"
+import { Schema } from "effect"
 
 import * as Grammar from "../../src/index.ts"
 
@@ -20,26 +20,12 @@ const jsonBool = Grammar.choice([
 
 const jsonNumber = Grammar.lexeme(Grammar.regex(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number")).pipe(
   Grammar.transform({ to: Schema.Finite, decode: Number, encode: String }),
-  Grammar.filter(Number.isFinite, "a finite number"),
 )
 
 export const jsonString = Grammar.lexeme(
   // eslint-disable-next-line no-control-regex -- JSON strings must reject C0 controls.
   Grammar.regex(/"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/, "string"),
-).pipe(
-  Grammar.transformOrFail({
-    to: Schema.String,
-    decode: (text): Result.Result<string, string> => {
-      try {
-        const value: unknown = JSON.parse(text)
-        return Predicate.isString(value) ? Result.succeed(value) : Result.fail("a JSON string")
-      } catch (error) {
-        return Result.fail(error instanceof Error ? error.message : String(error))
-      }
-    },
-    encode: (value) => Result.succeed(JSON.stringify(value)),
-  }),
-)
+).pipe(Grammar.via(Schema.fromJsonString(Schema.String)))
 
 // Every branch starts with a distinct character (n, t/f, digit/-, ", [, {), so no output can read
 // back through another branch; the per-branch round-trip check would be pure, quadratic-in-depth cost.
@@ -69,5 +55,4 @@ const jsonObject = member.pipe(
       Object.fromEntries(members.map(({ key, value }) => [key, value])),
     encode: (object) => Object.entries(object).map(([key, value]) => ({ key, value })),
   }),
-  Grammar.filter(Predicate.isObject, "object"),
 )

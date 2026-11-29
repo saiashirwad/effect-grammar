@@ -1,21 +1,7 @@
 import { Console, Effect, Schema, SchemaIssue } from "effect"
 
 import * as Grammar from "../src/index.ts"
-
-const octet = Grammar.regex(/\d{1,3}/, "octet").pipe(
-  Grammar.transform({
-    to: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 })),
-    decode: Number,
-    encode: String,
-  }),
-)
-
-const ip = Grammar.tuple(
-  octet,
-  octet.pipe(Grammar.prefix(".")),
-  octet.pipe(Grammar.prefix(".")),
-  octet.pipe(Grammar.prefix(".")),
-)
+import { ip } from "./grammars/ip.ts"
 
 const Ip = Grammar.codec(ip, { identifier: "IpAddress" })
 

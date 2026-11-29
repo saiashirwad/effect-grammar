@@ -16,7 +16,6 @@ import {
   type Value,
 } from "../core.ts"
 import { exceptionMessage, preview } from "../errors.ts"
-import { describe } from "./describe.ts"
 import { type Emit, emitSchema, type ValueNode } from "./value-schema.ts"
 
 type ValuePath = ReadonlyArray<PropertyKey>
@@ -173,9 +172,6 @@ const deriveRepeat = (node: Extract<Node, { readonly _tag: "Repeat" }>, item: Va
 
 const union = (members: ReadonlyArray<ValueNode>): ValueNode => ({ _tag: "Union", members })
 
-const where = (path: GraphPath): string =>
-  path.length === 0 ? "the root" : path.map((part) => (Predicate.isNumber(part) ? `[${part}]` : `.${part}`)).join("")
-
 const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => {
   const node = nodeOf(grammar)
   switch (node._tag) {
@@ -275,15 +271,8 @@ const derive = (grammar: AnyGrammar, path: GraphPath, state: State): Derived => 
       }, { expected: node.name })
       return { ...inner, output: { _tag: "Check", inner: inner.output, check: () => check } }
     }
-    case "Transform": {
-      if (node.schema === undefined) {
-        throw new Error(
-          `codec: the transform of ${describe(node.inner)} at ${where(path)} declares no output schema; `
-            + "pass `to` to transform or transformOrFail, or pass a target schema to codec",
-        )
-      }
+    case "Transform":
       return independent(node.schema((child) => derive(child, [...path, "inner"], state).output))
-    }
     case "Suspend": {
       const known = state.suspensions.get(node)
       if (known !== undefined) return independent(known)

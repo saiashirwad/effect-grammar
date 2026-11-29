@@ -1,4 +1,4 @@
-import { Predicate, Result, Schema } from "effect"
+import { Predicate, Result, Schema, SchemaIssue, SchemaParser } from "effect"
 
 import {
   type AnyGrammar,
@@ -199,46 +199,53 @@ export const repeat =
 
 export interface TransformOptions<A, B> {
   /**
-   * The schema of every decoded value. `codec(grammar)` uses its type side to describe this
-   * transform's output; parsing and printing do not consult it.
+   * The schema of every decoded value. Parsing validates the decoded output against it, printing
+   * validates the input before encoding, and `codec(grammar)` derives from its type side.
    */
-  readonly to?: Schema.Schema<B> | undefined
+  readonly to: Schema.Schema<B>
   readonly decode: (a: A) => B
   readonly encode: (b: B) => A
-}
-
-export interface TransformOrFailOptions<A, B> {
-  /**
-   * The schema of every decoded value. `codec(grammar)` uses its type side to describe this
-   * transform's output; parsing and printing do not consult it.
-   */
-  readonly to?: Schema.Schema<B> | undefined
-  readonly decode: (a: A) => Result.Result<B, string>
-  readonly encode: (b: B) => Result.Result<A, string>
 }
 
 export const transformNode = <A, B, D extends Domain>(
   inner: Grammar<A, D>,
   decode: (a: A) => Result.Result<B, string>,
   encode: (b: B) => Result.Result<A, string>,
-  schema: OutputSchema | undefined,
+  schema: OutputSchema,
 ): Grammar<B, D> => make({ _tag: "Transform", inner, decode, encode, schema })
 
-const declared = <B>(to: Schema.Schema<B> | undefined): OutputSchema | undefined =>
-  to === undefined ? undefined : () => ({ _tag: "Schema", schema: Schema.toType(to) })
+const formatIssue = SchemaIssue.makeFormatterDefault()
+
+// Parse and print errors already say "expected", so drop the formatter's own.
+const formatSchemaIssue = (issue: SchemaIssue.Issue): string => formatIssue(issue).replace(/^Expected /, "")
+
+const valueSchema = (schema: Schema.Top): OutputSchema => () => ({ _tag: "Schema", schema })
 
 export const transform =
-  <A, B>(options: TransformOptions<A, B>) => <D extends Domain>(inner: Grammar<A, D>): Grammar<B, D> =>
-    transformNode(
+  <A, B>(options: TransformOptions<A, B>) => <D extends Domain>(inner: Grammar<A, D>): Grammar<B, D> => {
+    const type = Schema.toType(options.to)
+    const validate = SchemaParser.decodeUnknownResult(type)
+    const valid = (value: B): Result.Result<B, string> =>
+      Result.mapBoth(validate(value), { onSuccess: () => value, onFailure: formatSchemaIssue })
+    return transformNode(
       inner,
-      (value) => Result.succeed(options.decode(value)),
-      (value) => Result.succeed(options.encode(value)),
-      declared(options.to),
+      (value) => valid(options.decode(value)),
+      (value) => Result.map(valid(value), options.encode),
+      valueSchema(type),
     )
+  }
 
-export const transformOrFail =
-  <A, B>(options: TransformOrFailOptions<A, B>) => <D extends Domain>(inner: Grammar<A, D>): Grammar<B, D> =>
-    transformNode(inner, options.decode, options.encode, declared(options.to))
+/**
+ * Runs a schema over the parsed value: parsing decodes it, printing encodes it, and `codec` derives
+ * from the schema's type side. A failure is a parse or print error carrying the schema's message.
+ */
+export const via = <A, B>(schema: Schema.Codec<B, A>) => <D extends Domain>(inner: Grammar<A, D>): Grammar<B, D> =>
+  transformNode(
+    inner,
+    (value) => Result.mapError(SchemaParser.decodeUnknownResult(schema)(value), formatSchemaIssue),
+    (value) => Result.mapError(SchemaParser.encodeUnknownResult(schema)(value), formatSchemaIssue),
+    valueSchema(Schema.toType(schema)),
+  )
 
 export function filter<A, B extends A>(
   refinement: (value: A) => value is B,

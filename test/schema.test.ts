@@ -53,13 +53,19 @@ describe("Schema integration", () => {
       const textError = yield* Effect.flip(Schema.encodeEffect(text)({ values: [1.5] }))
       const binaryError = yield* Effect.flip(Schema.encodeEffect(binary)({ values: [256] }))
       const format = SchemaIssue.makeFormatterStandardSchemaV1()
-      assert.deepEqual(format(textError.issue).issues, [{ path: ["values", 0], message: "expected integer, got 1.5" }])
-      assert.deepEqual(format(binaryError.issue).issues, [{ path: ["values", 0], message: "expected uint8, got 256" }])
+      assert.deepEqual(format(textError.issue).issues, [{
+        path: ["values", 0],
+        message: "expected an integer, got 1.5",
+      }])
+      assert.deepEqual(format(binaryError.issue).issues, [{
+        path: ["values", 0],
+        message: "expected a value between 0 and 255, got 256",
+      }])
     }))
 
   it.effect("uses checked text encoding after the target schema encodes", () =>
     Effect.gen(function*() {
-      const rounded = G.integer.pipe(G.transform({ decode: (value) => value, encode: Math.floor }))
+      const rounded = G.integer.pipe(G.transform({ to: Schema.Finite, decode: (value) => value, encode: Math.floor }))
       const codec = G.codec(rounded, Schema.Finite)
       const error = yield* Effect.flip(Schema.encodeEffect(codec)(1.5))
       assert.match(SchemaIssue.makeFormatterDefault()(error.issue), /reads back as 1/)

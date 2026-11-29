@@ -4,7 +4,7 @@ import { describe, it } from "@effect/vitest"
 import { Effect, Result } from "effect"
 
 import * as G from "../src/index.ts"
-import { assertRoundTrip, hashed, number, parseOk, plain, printOk, symbol, word, wrong } from "./helpers.ts"
+import { anything, assertRoundTrip, hashed, number, parseOk, plain, printOk, symbol, word, wrong } from "./helpers.ts"
 
 const bare = G.regex(/\w+/, "word")
 const quoted = G.regex(/[^"]*/, "text").pipe(G.between("\"", "\""))
@@ -92,6 +92,7 @@ describe("roundTrip choice policy selects a branch that reads back", () => {
         const payload = G.take(size).pipe(G.filter((value: string) => /^[a-z]+$/.test(value), "word"))
         const plain = payload.pipe(
           G.transform({
+            to: anything<{ readonly kind: "plain"; readonly value: string }>(),
             decode: (value) => ({ kind: "plain" as const, value }),
             encode: (value) => value.value,
           }),
@@ -99,6 +100,7 @@ describe("roundTrip choice policy selects a branch that reads back", () => {
         const hashed = payload.pipe(
           G.prefix("#"),
           G.transform({
+            to: anything<{ readonly kind: "hashed"; readonly value: string }>(),
             decode: (value) => ({ kind: "hashed" as const, value }),
             encode: (value) => value.value,
           }),

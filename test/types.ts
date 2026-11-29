@@ -1,3 +1,5 @@
+import { Schema } from "effect"
+
 import * as G from "../src/index.ts"
 
 const kindOf = G.literals("a", "b")
@@ -192,11 +194,21 @@ void [
 ]
 
 const plainTagged = G.regex(/a/, "a").pipe(
-  G.transform({ decode: (v) => ({ kind: "plain" as const, v }), encode: (x) => x.v }),
+  G.transform({
+    to: Schema.Struct({ kind: Schema.Literal("plain"), v: Schema.String }),
+    decode: (v) => ({ kind: "plain" as const, v }),
+    encode: (x) => x.v,
+  }),
 )
-const untagged = G.regex(/b/, "b").pipe(G.transform({ decode: (v) => ({ v }), encode: (x) => x.v }))
+const untagged = G.regex(/b/, "b").pipe(
+  G.transform({ to: Schema.Struct({ v: Schema.String }), decode: (v) => ({ v }), encode: (x) => x.v }),
+)
 const misTagged = G.regex(/c/, "c").pipe(
-  G.transform({ decode: (v) => ({ kind: "other" as const, v }), encode: (x) => x.v }),
+  G.transform({
+    to: Schema.Struct({ kind: Schema.Literal("other"), v: Schema.String }),
+    decode: (v) => ({ kind: "other" as const, v }),
+    encode: (x) => x.v,
+  }),
 )
 G.dispatch("kind", [["plain", plainTagged]] as const)
 G.dispatch(
@@ -241,6 +253,8 @@ const merged = G.gen(function*() {
   return { v, id }
 }).pipe(
   G.transform({
+    // SAFETY: a type-level test; the schema is never run.
+    to: Schema.Unknown as Schema.Schema<Variant & { readonly id: number }>,
     decode: ({ v, id }) => ({ ...v, id }),
     encode: ({ id, ...v }) => ({ v, id }),
   }),

@@ -32,8 +32,8 @@ describe("unsigned integers", () => {
       assert.equal(parseOk(Binary.uint16le, 0x34, 0x12), 0x1234)
       assert.deepEqual(printOk(Binary.uint32, 0xffeeddcc), [0xff, 0xee, 0xdd, 0xcc])
       assert.deepEqual(printOk(Binary.uint32le, 0xffeeddcc), [0xcc, 0xdd, 0xee, 0xff])
-      assert.match(printFail(Binary.uint8, 256).message, /expected uint8/)
-      assert.match(printFail(Binary.uint16, 1.5).message, /expected uint16/)
+      assert.match(printFail(Binary.uint8, 256).message, /expected a value between 0 and 255/)
+      assert.match(printFail(Binary.uint16, 1.5).message, /expected an integer/)
     }))
 })
 
@@ -43,12 +43,15 @@ describe("signed and 64-bit integers", () => {
       assert.equal(parseOk(Binary.int8, 0x80), -128)
       assert.equal(parseOk(Binary.int16le, 0xfe, 0xff), -2)
       assert.deepEqual(printOk(Binary.int32, -2), [0xff, 0xff, 0xff, 0xfe])
-      assert.match(printFail(Binary.int8, 128).message, /expected int8/)
+      assert.match(printFail(Binary.int8, 128).message, /expected a value between -128 and 127/)
       assert.deepEqual(printOk(Binary.uint64le, 2n ** 64n - 2n), [0xfe, ...Array(7).fill(0xff)])
       assert.deepEqual(printOk(Binary.int64, -(2n ** 63n)), [0x80, 0, 0, 0, 0, 0, 0, 0])
       assert.equal(parseOk(Binary.int64, ...Array(8).fill(0xff)), -1n)
-      assert.match(printFail(Binary.uint64, -1n).message, /expected uint64/)
-      assert.match(printFail(Binary.int64, 2n ** 63n).message, /expected int64/)
+      assert.match(printFail(Binary.uint64, -1n).message, /expected a value between 0n and 18446744073709551615n/)
+      assert.match(
+        printFail(Binary.int64, 2n ** 63n).message,
+        /expected a value between -9223372036854775808n and 9223372036854775807n/,
+      )
     }))
 })
 
@@ -96,7 +99,7 @@ describe("varints", () => {
       assert.deepEqual(parseFail(Binary.varuint, ...Array(9).fill(0xff), 0x01).expected, [
         "a varuint within the safe integer range",
       ])
-      assert.match(printFail(Binary.varuint, -1).message, /non-negative safe integer/)
+      assert.match(printFail(Binary.varuint, -1).message, /expected a value greater than or equal to 0/)
     }))
 
   it.effect("zigzags signed values across the whole range it accepts", () =>
@@ -106,22 +109,14 @@ describe("varints", () => {
       for (const value of [-(2 ** 52), 2 ** 52 - 1]) {
         assert.equal(parseOk(Binary.varint, ...printOk(Binary.varint, value)), value)
       }
-      assert.match(printFail(Binary.varint, 2 ** 52).message, /-\(2 \*\* 52\) to 2 \*\* 52 - 1/)
+      assert.match(
+        printFail(Binary.varint, 2 ** 52).message,
+        /expected a value between -4503599627370496 and 4503599627370495/,
+      )
       assert.deepEqual(parseFail(Binary.varint, 0x80).expected, ["varint"])
       assert.deepEqual(parseFail(Binary.varint, ...Array(7).fill(0xff), 0x7f).expected, [
         "a varint from -(2 ** 52) to 2 ** 52 - 1",
       ])
-    }))
-})
-
-describe("uintSchema", () => {
-  it.effect("accepts exactly the values that fit and rejects widths a number cannot hold", () =>
-    Effect.sync(() => {
-      assert.ok(Schema.is(Binary.uintSchema(1))(1))
-      assert.ok(!Schema.is(Binary.uintSchema(1))(2))
-      assert.ok(Schema.is(Binary.uintSchema(53))(Number.MAX_SAFE_INTEGER))
-      assert.ok(!Schema.is(Binary.uintSchema(53))(2 ** 53))
-      for (const size of [0, 1.5, 54]) assert.throws(() => Binary.uintSchema(size), /1 to 53 bits/)
     }))
 })
 
@@ -144,10 +139,10 @@ describe("bits", () => {
       const extra = { a: 1, extra: true }
       const extraResult = G.printUnchecked(byte, extra)
       assert.ok(Result.isFailure(extraResult))
-      assert.match(extraResult.failure.message, /expected no field named extra/)
+      assert.match(extraResult.failure.message, /expected no excess property/)
       const overflow = G.printUnchecked(byte, { a: 256 })
       assert.ok(Result.isFailure(overflow))
-      assert.match(overflow.failure.message, /expected an integer from 0 to 255 for a/)
+      assert.match(overflow.failure.message, /expected a value between 0 and 255/)
     }))
 
   it.effect("reports truncated input at the end of input", () =>
@@ -246,7 +241,9 @@ describe("bytes / lengthPrefixed / literal", () => {
 describe("printing policy", () => {
   it.effect("checks lossy transforms by default, including Schema encoding", () =>
     Effect.gen(function*() {
-      const rounded = Binary.uint8.pipe(G.transform({ decode: (value) => value, encode: Math.floor }))
+      const rounded = Binary.uint8.pipe(
+        G.transform({ to: Schema.Finite, decode: (value) => value, encode: Math.floor }),
+      )
       assert.deepEqual(Array.from(Result.getOrThrow(G.printUnchecked(rounded, 1.5))), [1])
       assert.equal(printFail(rounded, 1.5).issue._tag, "RoundTrip")
       assert.deepEqual(printOk(rounded, 1), [1])
@@ -257,8 +254,8 @@ describe("printing policy", () => {
 
 describe("codec", () => {
   const Frame = Schema.Struct({
-    version: Binary.bitSchema,
-    kind: Binary.uintSchema(7),
+    version: Schema.Literals([0, 1]),
+    kind: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 127 })),
     names: Schema.Array(Schema.String),
   })
   const frame = G.gen(function*() {
@@ -267,6 +264,7 @@ describe("codec", () => {
     return { bits, names }
   }).pipe(
     G.transform({
+      to: Frame,
       decode: ({ bits, names }) => ({ ...bits, names }),
       encode: ({ names, ...bits }) => ({ bits, names }),
     }),

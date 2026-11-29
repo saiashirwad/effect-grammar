@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 
 import * as G from "../src/index.ts"
 
@@ -86,10 +86,7 @@ describe("diagnose", () => {
   it.effect("does not claim a fallible transform matches empty", () =>
     Effect.sync(() => {
       const nonempty = G.regex(/x*/, "xs").pipe(
-        G.transformOrFail({
-          decode: (value) => (value === "" ? Result.fail("at least one x") : Result.succeed(value)),
-          encode: Result.succeed,
-        }),
+        G.via(Schema.String.check(Schema.isMinLength(1))),
       )
       const grammar = nonempty.pipe(G.label("nonempty xs"), G.many())
 
@@ -101,6 +98,7 @@ describe("diagnose", () => {
     Effect.sync(() => {
       const empty = G.regex(/x*/, "xs").pipe(
         G.transform({
+          to: Schema.String,
           decode: () => "x",
           encode: () => "",
         }),
@@ -210,6 +208,7 @@ describe("diagnose", () => {
       const calls = { encode: 0, decode: 0, predicate: 0 }
       const opaque = G.empty.pipe(
         G.transform<void, void>({
+          to: Schema.Void,
           decode: () => {
             calls.decode++
           },
@@ -326,6 +325,7 @@ describe("diagnose", () => {
       let calls = 0
       const delimiter = G.literal("!").pipe(
         G.transform<void, void>({
+          to: Schema.Void,
           decode: () => {
             calls++
           },
@@ -487,6 +487,7 @@ describe("direct operations", () => {
 
       const transform = G.choice([G.literal("x"), unrelated]).pipe(
         G.transform<void, void>({
+          to: Schema.Void,
           decode: () => {
             throw new Error("decode failed")
           },

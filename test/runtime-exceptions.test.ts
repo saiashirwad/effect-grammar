@@ -5,11 +5,11 @@ import { Effect, Equal, Hash, Result, Schema, SchemaIssue } from "effect"
 
 import * as B from "../src/binary.ts"
 import * as G from "../src/index.ts"
-import { parseFail, printFail } from "./helpers.ts"
+import { anything, parseFail, printFail, rejecting } from "./helpers.ts"
 
 const wrappers = <A, D extends G.Domain>(grammar: G.Grammar<A, D>): ReadonlyArray<G.Grammar<A, D>> => [
   grammar,
-  grammar.pipe(G.transform({ decode: (value) => value, encode: (value) => value })),
+  grammar.pipe(G.transform({ to: anything<A>(), decode: (value) => value, encode: (value) => value })),
   G.suspend(() => grammar),
   grammar.pipe(G.label("wrapped")),
   grammar.pipe(G.between(G.empty, G.empty)),
@@ -31,7 +31,7 @@ describe("operational exceptions", () => {
         throw new Error("callback failed")
       }
       const grammars = [
-        G.regex(/x/).pipe(G.transform<string, string>({ decode: boom, encode: boom })),
+        G.regex(/x/).pipe(G.transform<string, string>({ to: Schema.String, decode: boom, encode: boom })),
         G.regex(/x/).pipe(G.filter(boom, "checked")),
       ]
       for (const grammar of grammars) {
@@ -135,7 +135,11 @@ describe("operational exceptions", () => {
         let later = 0
         const grammar = G.gen(function*() {
           const info = yield* G.literal("!").pipe(
-            G.transform<void, typeof header>({ decode: () => header, encode: () => undefined }),
+            G.transform<void, typeof header>({
+              to: anything<typeof header>(),
+              decode: () => header,
+              encode: () => undefined,
+            }),
           )
           const body = yield* G.take(G.get(info, "size"))
           yield* G.suspend(() => {
@@ -157,7 +161,11 @@ describe("operational exceptions", () => {
   it.effect("contains equality hooks in whole-output, local choice, and constant checks", () =>
     Effect.sync(() => {
       const grammar = G.literal("x").pipe(
-        G.transform<void, ThrowingEquality>({ decode: () => new ThrowingEquality(), encode: () => undefined }),
+        G.transform<void, ThrowingEquality>({
+          to: anything<ThrowingEquality>(),
+          decode: () => new ThrowingEquality(),
+          encode: () => undefined,
+        }),
       )
       assert.equal(Result.getOrThrow(G.printUnchecked(grammar, new ThrowingEquality())), "x")
       for (const wrapped of wrappers(grammar)) {
@@ -174,7 +182,11 @@ describe("operational exceptions", () => {
       assert.match(printFail(constant, { nested: new ThrowingEquality() }).message, /^\.nested: .*equality failed$/)
       const value = new ThrowingEquality()
       const fallback = G.literal("y").pipe(
-        G.transform<void, ThrowingEquality>({ decode: () => value, encode: () => undefined }),
+        G.transform<void, ThrowingEquality>({
+          to: anything<ThrowingEquality>(),
+          decode: () => value,
+          encode: () => undefined,
+        }),
       )
       assert.equal(Result.getOrThrow(G.print(G.choice([grammar, fallback], { print: "roundTrip" }), value)), "y")
     }))
@@ -203,6 +215,7 @@ describe("operational exceptions", () => {
       })
       const grammar = G.regex(/x/).pipe(
         G.transform<string, string>({
+          to: Schema.String,
           decode: () => {
             throw error
           },
@@ -219,6 +232,7 @@ describe("operational exceptions", () => {
     Effect.sync(() => {
       const total = G.regex(/x/, "x").pipe(
         G.transform<string, string>({
+          to: Schema.String,
           decode: () => {
             throw new Error("decode failed")
           },
@@ -228,10 +242,7 @@ describe("operational exceptions", () => {
         }),
       )
       const fallible = G.regex(/x/, "x").pipe(
-        G.transformOrFail<string, string>({
-          decode: () => Result.fail("decode rejected"),
-          encode: () => Result.fail("encode rejected"),
-        }),
+        G.via(rejecting<string>({ decode: "decode rejected", encode: "encode rejected" })),
       )
 
       assert.deepEqual(parseFail(total, "x").expected, ["x: decode failed"])
@@ -278,10 +289,7 @@ describe("binary operational diagnostics", () => {
   it.effect("uses byte parse semantics and Uint8Array output in whole and local round-trip failures", () =>
     Effect.sync(() => {
       const grammar = B.uint8.pipe(
-        G.transformOrFail({
-          decode: () => Result.fail("a decoded value"),
-          encode: (value: number) => Result.succeed(value),
-        }),
+        G.via(rejecting<number>({ decode: "a decoded value" })),
       )
       const bytes = Uint8Array.of(10)
       const parsed = G.parse(grammar, bytes)
@@ -299,7 +307,9 @@ describe("binary operational diagnostics", () => {
       const local = G.printUnchecked(G.choice([grammar], { print: "roundTrip" }), 10)
       assert.ok(Result.isFailure(local))
       assert.match(local.failure.message, /prints as <0a>.*byte 1:/)
-      const lossy = B.uint8.pipe(G.transform({ decode: (value) => value + 1, encode: (value: number) => value }))
+      const lossy = B.uint8.pipe(
+        G.transform({ to: Schema.Finite, decode: (value) => value + 1, encode: (value: number) => value }),
+      )
       const mismatch = G.print(lossy, 255)
       assert.ok(Result.isFailure(mismatch))
       assert.match(mismatch.failure.message, /prints as <ff>, which reads back as 256/)
@@ -310,9 +320,11 @@ describe("binary operational diagnostics", () => {
       const grammar = G.gen(function*() {
         const length = yield* B.uint8
         const body = B.bytes(length)
+        const payloadType = anything<{ kind: string; bytes: Uint8Array }>()
         const plain = body.pipe(
           G.filter((bytes: Uint8Array) => bytes.every((byte) => byte < 128), "low bytes"),
           G.transform({
+            to: payloadType,
             decode: (bytes) => ({ kind: "plain", bytes }),
             encode: (value: { kind: string; bytes: Uint8Array }) => value.bytes,
           }),
@@ -320,6 +332,7 @@ describe("binary operational diagnostics", () => {
         const tagged = body.pipe(
           G.prefix(B.literal(0xff)),
           G.transform({
+            to: payloadType,
             decode: (bytes) => ({ kind: "tagged", bytes }),
             encode: (value: { kind: string; bytes: Uint8Array }) => value.bytes,
           }),
@@ -336,10 +349,7 @@ describe("binary operational diagnostics", () => {
   it.effect("retains Schema pointers and byte diagnostics for a nested choice round-trip failure", () =>
     Effect.gen(function*() {
       const item = B.uint8.pipe(
-        G.transformOrFail({
-          decode: () => Result.fail("a decoded value"),
-          encode: (value: number) => Result.succeed(value),
-        }),
+        G.via(rejecting<number>({ decode: "a decoded value" })),
       )
       const grammar = G.struct({ payload: G.choice([item], { print: "roundTrip" }) })
       const codec = G.codec(grammar, Schema.Unknown)
@@ -354,6 +364,7 @@ describe("binary operational diagnostics", () => {
     Effect.sync(() => {
       const broken = B.uint8.pipe(
         G.transform<number, number>({
+          to: Schema.Finite,
           decode() {
             throw new Error("binary decode failed")
           },
@@ -375,7 +386,9 @@ describe("binary operational diagnostics", () => {
       })
       assert.ok(Result.isFailure(G.parse(lazy, Uint8Array.of(1))))
       assert.ok(Result.isFailure(G.print(lazy, 1)))
-      const equality = B.uint8.pipe(G.transform({ decode: () => new ThrowingEquality(), encode: () => 1 }))
+      const equality = B.uint8.pipe(
+        G.transform({ to: anything<ThrowingEquality>(), decode: () => new ThrowingEquality(), encode: () => 1 }),
+      )
       for (const grammar of [equality, G.choice([equality], { print: "roundTrip" })]) {
         const printed = G.print(grammar, new ThrowingEquality())
         assert.ok(Result.isFailure(printed))

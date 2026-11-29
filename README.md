@@ -92,7 +92,8 @@ it during `gen`. Testing `if (ref)` checks placeholder truthiness, not the
 parsed value.
 
 To map values, use `G.transform` with decode and encode callbacks on the
-completed grammar. `G.filter` checks a predicate in both directions.
+completed grammar. To validate or convert them with a Schema, use `G.via`.
+`G.filter` checks a predicate in both directions.
 
 You must include every value-producing yield in the return layout, or explicitly
 discard it by choosing a print representation with `G.skip(printAs)`.
@@ -268,11 +269,29 @@ Derivation does not rerun already constructed `gen` blocks or run decode,
 encode, or predicate callbacks. It resolves suspension thunks, which may
 construct and run new `gen` blocks.
 
-### Custom transformations
+### Schemas and transformations
 
-`G.transform` and `G.transformOrFail` cannot be read backwards. A custom
-transform must declare the schema of its decoded values with `to` when deriving
-a codec:
+`G.via(schema)` runs a `Schema.Codec<B, A>` over a grammar of `A`. Parsing
+decodes, printing encodes, and `codec` derives from the schema's type side, so
+one constraint holds on all three paths:
+
+```ts
+const port = G.integer.pipe(
+  G.via(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
+)
+
+G.parse(port, "70000") // fails
+G.print(port, 70000) // fails
+Schema.decodeSync(G.codec(port))("70000") // throws
+```
+
+A schema built with `SchemaTransformation.transformOrFail` covers fallible
+conversions, such as `Schema.fromJsonString(Schema.String)` over a quoted
+string.
+
+`G.transform({ to, decode, encode })` takes plain callbacks, and `to` is
+required. Parsing validates the decoded value against `to`, printing validates
+the value before `encode`, and `codec` derives from it:
 
 ```ts
 const percent = G.regex(/\d+%/, "percent").pipe(
@@ -284,12 +303,11 @@ const percent = G.regex(/\d+%/, "percent").pipe(
 )
 ```
 
-`codec` throws if a transform lacks `to`, naming the transform and its path.
+Only the type side of `to` is used. `codec` includes `G.filter` predicates as
+schema checks, so a constraint stated once needs no matching `to`.
 
-`to` describes the transform's output type; only its type side is used. The
-codec validates decoded values and encode inputs against it.
-
-`G.parse` and `G.print` ignore `to`. It does not steer choice backtracking.
+`G.transform` and `G.via` cannot be read backwards. `to` does not steer choice
+backtracking.
 
 ### Dependent values and printability
 

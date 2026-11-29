@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import * as FastCheck from "effect/testing/FastCheck"
 
 import * as B from "../src/binary.ts"
@@ -63,7 +63,7 @@ describe("binary laws", () => {
 
   it.effect("reports lossy transforms and invalid input in hex", () =>
     Effect.sync(() => {
-      const lossy = B.uint8.pipe(G.transform({ decode: (n) => n + 1, encode: (n: number) => n }))
+      const lossy = B.uint8.pipe(G.transform({ to: Schema.Finite, decode: (n) => n + 1, encode: (n: number) => n }))
       assert.throws(
         () => assertParsePrintCanonical(lossy, Uint8Array.of(0x0a)),
         /canonicalization changed the value[\s\S]*hex\[0a\][\s\S]*hex\[0b\]/,

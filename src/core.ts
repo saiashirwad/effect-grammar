@@ -200,7 +200,7 @@ export type Node =
     readonly inner: AnyGrammar
     readonly decode: (a: any) => Result.Result<Value, string>
     readonly encode: (b: any) => Result.Result<Value, string>
-    readonly schema: OutputSchema | undefined
+    readonly schema: OutputSchema
   }
   | {
     readonly _tag: "Filter"

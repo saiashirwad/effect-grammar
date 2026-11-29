@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 
 import type { Node } from "../src/core.ts"
 import * as G from "../src/index.ts"
@@ -74,7 +74,7 @@ const table = {
     value: ["a", "b", "c"],
   }),
   Transform: row({
-    grammar: G.regex(/\d+/, "d").pipe(G.transform({ decode: Number, encode: String })),
+    grammar: G.regex(/\d+/, "d").pipe(G.transform({ to: Schema.Finite, decode: Number, encode: String })),
     text: "7",
     value: 7,
   }),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { describe, it } from "@effect/vitest"
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 
 import * as G from "../src/index.ts"
 import { assertRoundTrip, parseFail, parseOk, printFail, printOk } from "./helpers.ts"
@@ -13,6 +13,7 @@ describe("generator binding order", () => {
     Effect.sync(() => {
       const calls: Array<string> = []
       const first = G.integer.pipe(G.transform({
+        to: Schema.Int,
         decode: (value) => value,
         encode: (value: number) => {
           calls.push("encode first")
@@ -48,6 +49,7 @@ describe("generator binding order", () => {
       const calls: Array<string> = []
       const grammar = G.gen(function*() {
         const first = yield* G.integer.pipe(G.transform({
+          to: Schema.Int,
           decode: (value) => value,
           encode: (value: number) => {
             calls.push("encode")
@@ -189,7 +191,7 @@ describe("generator scopes and return shapes", () => {
       })
 
       const error = printFail(grammar, { address: { port: 1.5 } })
-      assert.match(error.message, /^\.address\.port: expected integer/)
+      assert.match(error.message, /^\.address\.port: expected an integer/)
       assert.equal(error.issue._tag, "AtPath")
     }))
 
@@ -256,6 +258,7 @@ describe("whole-ref composition", () => {
         return { p, name }
       }).pipe(
         G.transform({
+          to: Schema.Struct({ x: Schema.Int, y: Schema.Int, name: Schema.String }),
           decode: ({ p, name }) => ({ ...p, name }),
           encode: ({ name, ...p }) => ({ p, name }),
         }),
@@ -270,7 +273,9 @@ describe("whole-ref composition", () => {
         point,
         point.pipe(G.label("point")),
         point.pipe(G.filter((p: G.Type<typeof point>) => p.x >= 0, "positive x")),
-        point.pipe(G.transform({ decode: (p) => p, encode: (p) => p })),
+        point.pipe(
+          G.transform({ to: Schema.Struct({ x: Schema.Int, y: Schema.Int }), decode: (p) => p, encode: (p) => p }),
+        ),
         G.choice([point, point]),
         G.suspend(() => point),
       ]
@@ -286,7 +291,7 @@ describe("whole-ref composition", () => {
         const invalid: G.Type<typeof composed> = { nested: [{ x: 1.5, y: 2 }] }
         const message = printFail(composed, invalid).message
         assert.match(message, /^\.nested\[0\]/)
-        assert.match(message, /\.x: expected integer/)
+        assert.match(message, /expected an integer/)
       }
     }))
 
@@ -326,7 +331,9 @@ describe("whole-ref composition", () => {
           }),
         /cannot be spread or enumerated/,
       )
-      const wrapped = word.pipe(G.transform({ decode: (w) => ({ w }), encode: ({ w }) => w }))
+      const wrapped = word.pipe(
+        G.transform({ to: Schema.Struct({ w: Schema.String }), decode: (w) => ({ w }), encode: ({ w }) => w }),
+      )
       assert.throws(
         () =>
           G.gen(function*() {
