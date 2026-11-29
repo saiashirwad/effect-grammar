@@ -13,8 +13,7 @@ export const dsn = Grammar.gen(function*() {
   const password = yield* Grammar.regex(/[^@/?#]+/, "password").pipe(Grammar.prefix(":"), Grammar.optional)
   yield* Grammar.literal("@")
   const host = yield* Grammar.regex(/[^:/?#]+/, "host")
-  const port = yield* Grammar.integer.pipe(
-    Grammar.filter((n: number) => n >= 1 && n <= 65535, "a port from 1 to 65535"),
+  const port = yield* Grammar.filter(Grammar.integer, (n) => n >= 1 && n <= 65535, "a port from 1 to 65535").pipe(
     Grammar.prefix(":"),
     Grammar.optional,
   )

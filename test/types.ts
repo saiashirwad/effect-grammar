@@ -264,3 +264,25 @@ const mergedValue: G.Type<typeof merged> = { kind: "b", n: 42, id: 7 }
 const mergedBad: G.Type<typeof merged> = { kind: "a", n: 42, id: 7 }
 void mergedValue
 void mergedBad
+
+// Dual combinators: data-first infers callbacks from the grammar; data-last matches data-first.
+type Same<X, Y> = (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false
+const positive = G.filter(G.integer, (n) => {
+  const inferred: number = n
+  return inferred > 0
+}, "positive")
+const manyPipe = G.integer.pipe(G.many())
+const manyData = G.many(G.integer)
+const manyOptions = G.many(G.integer, { min: 1 })
+const sepPipe = G.integer.pipe(G.sepBy(","))
+const sepData = G.sepBy(G.integer, ",")
+const asPipe = G.empty.pipe(G.as(1))
+const asData = G.as(G.empty, 1)
+const dualSame: [
+  Same<typeof manyPipe, typeof manyData>,
+  Same<typeof manyData, typeof manyOptions>,
+  Same<typeof sepPipe, typeof sepData>,
+  Same<typeof asPipe, typeof asData>,
+  Same<typeof positive, G.Grammar<number>>,
+] = [true, true, true, true, true]
+void dualSame

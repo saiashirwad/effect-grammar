@@ -95,6 +95,11 @@ To map values, use `G.transform` with decode and encode callbacks on the
 completed grammar. To validate or convert them with a Schema, use `G.via`.
 `G.filter` checks a predicate in both directions.
 
+Combinators that take a grammar are dual: `G.many(item)` and
+`item.pipe(G.many())` are the same. Write callbacks data-first, as in
+`G.filter(G.integer, (n) => n > 0, "positive")`, so `n` is inferred from the
+grammar. In a `pipe` the callback has no input type yet and needs an annotation.
+
 You must include every value-producing yield in the return layout, or explicitly
 discard it by choosing a print representation with `G.skip(printAs)`.
 Syntax-only yields do not need to be returned. This also applies to `seq` and
@@ -146,7 +151,7 @@ Other ways to use dependent values:
 - `G.get(ref, "field")` reads a field from an object `Ref`.
 - `G.match(ref, entries)` chooses grammar branches based on a `Ref`.
 - `G.countPrefixed` derives array item counts.
-- `G.repeat(count)(item)` accepts a number or a `Ref<number>`.
+- `G.repeat(item, count)` accepts a number or a `Ref<number>`.
 
 ## Binary formats
 

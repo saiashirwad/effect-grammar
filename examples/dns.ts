@@ -13,8 +13,7 @@ const header = G.gen(function*() {
   return { id, flags, qdcount, ancount, nscount, arcount }
 })
 
-const label = B.uint8.pipe(
-  G.filter((length: number) => length >= 1 && length <= 63, "label length"),
+const label = G.filter(B.uint8, (length) => length >= 1 && length <= 63, "label length").pipe(
   G.lengthPrefixed,
   B.ascii,
 )

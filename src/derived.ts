@@ -1,4 +1,4 @@
-import { Equal, Result, Schema } from "effect"
+import { Equal, Function, Result, Schema } from "effect"
 
 import {
   as,
@@ -63,30 +63,36 @@ export const literals = <const Values extends readonly [string, ...Array<string>
   const longestFirst = values.toSorted((left, right) => right.length - left.length)
   // SAFETY: `values` is non-empty, so the sorted branches are too.
   // Each branch prints only its own constant, so a round-trip print check would be pure cost.
-  return choice(longestFirst.map((value) => as(value)(literal(value))) as [Grammar<Values[number]>], {
+  return choice(longestFirst.map((value) => as(literal(value), value)) as [Grammar<Values[number]>], {
     print: "first",
   })
 }
 
 // The branches print only true and only false respectively, so a round-trip print check would be pure cost.
 export const flag = <T extends Grammar<void, Domain> | string>(value: T) =>
-  choice([as(true)(toGrammar(value)), as(false)(empty)], { print: "first" })
+  choice([as(toGrammar(value), true), as(empty, false)], { print: "first" })
 
 const isDefined = Schema.makeFilter((input: Value) => input !== undefined, { expected: "a defined value" })
 
-export const defaulted = <A>(value: A) => <D extends Domain>(inner: Grammar<A | undefined, D>): Grammar<A, D> =>
-  transformNode(
-    inner,
-    (input) => Result.succeed(input === undefined ? value : input),
-    (input) => Result.succeed(Equal.equals(input, value) ? undefined : input),
-    (derive) => ({
-      _tag: "Union",
-      members: [
-        { _tag: "Check", inner: derive(inner), check: () => isDefined },
-        { _tag: "Schema", schema: constantSchema(value) },
-      ],
-    }),
-  )
+export const defaulted: {
+  <A>(value: A): <D extends Domain>(inner: Grammar<A | undefined, D>) => Grammar<A, D>
+  <A, D extends Domain>(inner: Grammar<A | undefined, D>, value: A): Grammar<A, D>
+} = Function.dual(
+  2,
+  <A, D extends Domain>(inner: Grammar<A | undefined, D>, value: A): Grammar<A, D> =>
+    transformNode(
+      inner,
+      (input) => Result.succeed(input === undefined ? value : input),
+      (input) => Result.succeed(Equal.equals(input, value) ? undefined : input),
+      (derive) => ({
+        _tag: "Union",
+        members: [
+          { _tag: "Check", inner: derive(inner), check: () => isDefined },
+          { _tag: "Schema", schema: constantSchema(value) },
+        ],
+      }),
+    ),
+)
 
 type Body<D extends Domain> = [D] extends ["bytes"] ? Uint8Array : string
 
@@ -112,19 +118,31 @@ export function lengthPrefixed(length: Grammar<number, Domain>): AnyGrammar {
   )
 }
 
-export const countPrefixed =
-  <C extends Domain>(count: Grammar<number, C>) =>
-  <A, D extends Domain>(item: Grammar<A, D>): Grammar<ReadonlyArray<A>, C | D> =>
+export const countPrefixed: {
+  <C extends Domain>(
+    count: Grammar<number, C>,
+  ): <A, D extends Domain>(item: Grammar<A, D>) => Grammar<ReadonlyArray<A>, C | D>
+  <A, D extends Domain, C extends Domain>(
+    item: Grammar<A, D>,
+    count: Grammar<number, C>,
+  ): Grammar<ReadonlyArray<A>, C | D>
+} = Function.dual(
+  2,
+  <A, D extends Domain, C extends Domain>(
+    item: Grammar<A, D>,
+    count: Grammar<number, C>,
+  ): Grammar<ReadonlyArray<A>, C | D> =>
     transformNode(
       gen(function*() {
         const size = yield* count
-        const items = yield* repeat(size)(item)
+        const items = yield* repeat(item, size)
         return { size, items }
       }),
       ({ items }) => Result.succeed(items),
       (items: ReadonlyArray<A>) => Result.succeed({ size: items.length, items }),
       (derive) => ({ _tag: "Array", item: derive(item) }),
-    )
+    ),
+)
 
 export const lexeme = suffix(trivia)
 

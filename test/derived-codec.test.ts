@@ -79,8 +79,8 @@ describe("codec(grammar) structure", () => {
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(value)("A")), [{ path: [], message: "Expected word" }])
 
       const word = G.regex(/[a-z]+/)
-      const plain = G.struct({ kind: G.as("plain")(G.empty), value: word })
-      const hashed = G.struct({ kind: G.as("hashed")(G.literal("#")), value: word })
+      const plain = G.struct({ kind: G.as(G.empty, "plain"), value: word })
+      const hashed = G.struct({ kind: G.as(G.literal("#"), "hashed"), value: word })
       const dispatched = G.codec(G.dispatch("kind", [["plain", plain], ["hashed", hashed]] as const))
       assert.deepEqual(yield* Schema.decodeEffect(dispatched)("#abc"), { kind: "hashed", value: "abc" })
       assert.deepEqual(yield* failure(Schema.encodeUnknownEffect(dispatched)({ kind: "hashed", value: "a1" })), [

@@ -1,4 +1,4 @@
-import { Predicate, Result, Schema, SchemaIssue, SchemaParser } from "effect"
+import { Function, Predicate, Result, Schema, SchemaIssue, SchemaParser } from "effect"
 
 import {
   type AnyGrammar,
@@ -7,6 +7,7 @@ import {
   type Expr,
   type Grammar,
   isCount,
+  isGrammar,
   make,
   type MatchKey,
   nodeOf,
@@ -30,8 +31,13 @@ type DelimiterDomain<T> = T extends string ? "text" : DomainOf<T>
 export const toGrammar = <T extends Delimiter>(value: T): Grammar<void, DelimiterDomain<T>> =>
   make(Predicate.isString(value) ? { _tag: "Literal", value, domain: "text" } : nodeOf(value))
 
-export const label = (name: string) => <A, D extends Domain>(inner: Grammar<A, D>): Grammar<A, D> =>
-  make({ _tag: "Label", inner, name })
+export const label: {
+  (name: string): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<A, D>
+  <A, D extends Domain>(inner: Grammar<A, D>, name: string): Grammar<A, D>
+} = Function.dual(
+  2,
+  <A, D extends Domain>(inner: Grammar<A, D>, name: string): Grammar<A, D> => make({ _tag: "Label", inner, name }),
+)
 
 export const regex = (expression: RegExp, name?: string): Grammar<string> => {
   const grammar = make<string>({
@@ -40,7 +46,7 @@ export const regex = (expression: RegExp, name?: string): Grammar<string> => {
     flags: expression.flags.replace(/[gy]/g, ""),
     domain: "text",
   })
-  return name === undefined ? grammar : label(name)(grammar)
+  return name === undefined ? grammar : label(grammar, name)
 }
 
 export const countExpr = (count: Ref<number> | number, where: string): Expr => {
@@ -88,17 +94,51 @@ export const tuple = <const Elements extends ReadonlyArray<AnyGrammar>>(
   })
 }
 
-export const as = <const V>(value: V) => <D extends Domain>(inner: Grammar<void, D>): Grammar<V, D> =>
-  sequence("as", { _tag: "ScopeId" }, [inner], { _tag: "Const", value })
+export const as: {
+  <const V>(value: V): <D extends Domain>(inner: Grammar<void, D>) => Grammar<V, D>
+  <D extends Domain, const V>(inner: Grammar<void, D>, value: V): Grammar<V, D>
+} = Function.dual(
+  2,
+  <D extends Domain, const V>(inner: Grammar<void, D>, value: V): Grammar<V, D> =>
+    sequence("as", { _tag: "ScopeId" }, [inner], { _tag: "Const", value }),
+)
 
-export const between =
-  <Open extends Delimiter, Close extends Delimiter>(open: Open, close: Close) =>
-  <A, D extends Domain>(inner: Grammar<A, D>): Grammar<A, D | DelimiterDomain<Open> | DelimiterDomain<Close>> =>
-    make({ _tag: "Surrounded", open: toGrammar(open), inner, close: toGrammar(close) })
+export const between: {
+  <Open extends Delimiter, Close extends Delimiter>(
+    open: Open,
+    close: Close,
+  ): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<A, D | DelimiterDomain<Open> | DelimiterDomain<Close>>
+  <A, D extends Domain, Open extends Delimiter, Close extends Delimiter>(
+    inner: Grammar<A, D>,
+    open: Open,
+    close: Close,
+  ): Grammar<A, D | DelimiterDomain<Open> | DelimiterDomain<Close>>
+} = Function.dual(
+  3,
+  <A, D extends Domain, Open extends Delimiter, Close extends Delimiter>(
+    inner: Grammar<A, D>,
+    open: Open,
+    close: Close,
+  ): Grammar<A, D | DelimiterDomain<Open> | DelimiterDomain<Close>> =>
+    make({ _tag: "Surrounded", open: toGrammar(open), inner, close: toGrammar(close) }),
+)
 
-export const prefix = <Open extends Delimiter>(open: Open) => between(open, empty)
+export const prefix: {
+  <Open extends Delimiter>(
+    open: Open,
+  ): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<A, D | DelimiterDomain<Open>>
+  <A, D extends Domain, Open extends Delimiter>(inner: Grammar<A, D>, open: Open): Grammar<A, D | DelimiterDomain<Open>>
+} = Function.dual(2, (inner: Grammar<unknown, Domain>, open: Delimiter) => between(inner, open, empty))
 
-export const suffix = <Close extends Delimiter>(close: Close) => between(empty, close)
+export const suffix: {
+  <Close extends Delimiter>(
+    close: Close,
+  ): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<A, D | DelimiterDomain<Close>>
+  <A, D extends Domain, Close extends Delimiter>(
+    inner: Grammar<A, D>,
+    close: Close,
+  ): Grammar<A, D | DelimiterDomain<Close>>
+} = Function.dual(2, (inner: Grammar<unknown, Domain>, close: Delimiter) => between(inner, empty, close))
 
 const assertUniqueKeys = (keys: ReadonlyArray<MatchKey>, where: string): void => {
   const seen = new Set<MatchKey>()
@@ -175,27 +215,58 @@ export interface RepeatOptions {
   readonly max?: number
 }
 
-const repeatNode =
-  <S extends Domain>(where: string, sep: Grammar<void, S>, options: RepeatOptions | undefined) =>
-  <A, D extends Domain>(inner: Grammar<A, D>): Grammar<ReadonlyArray<A>, D | S> => {
-    const min = options?.min ?? 0
-    const max = options?.max
-    if (!isCount(min)) throw new RangeError(`${where}: min must be a non-negative safe integer`)
-    if (max !== undefined && (!isCount(max) || max < min)) {
-      throw new RangeError(`${where}: max must be a safe integer >= min`)
-    }
-    return make({ _tag: "Repeat", inner, sep, bounds: { _tag: "Between", min, max } })
+const repeatNode = <A, D extends Domain, S extends Domain>(
+  where: string,
+  inner: Grammar<A, D>,
+  sep: Grammar<void, S>,
+  options: RepeatOptions | undefined,
+): Grammar<ReadonlyArray<A>, D | S> => {
+  const min = options?.min ?? 0
+  const max = options?.max
+  if (!isCount(min)) throw new RangeError(`${where}: min must be a non-negative safe integer`)
+  if (max !== undefined && (!isCount(max) || max < min)) {
+    throw new RangeError(`${where}: max must be a safe integer >= min`)
   }
+  return make({ _tag: "Repeat", inner, sep, bounds: { _tag: "Between", min, max } })
+}
 
-export const many = (options?: RepeatOptions) => repeatNode("many", empty, options)
+export const many: {
+  (options?: RepeatOptions): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<ReadonlyArray<A>, D>
+  <A, D extends Domain>(inner: Grammar<A, D>, options?: RepeatOptions): Grammar<ReadonlyArray<A>, D>
+} = Function.dual(
+  (args) => isGrammar(args[0]),
+  <A, D extends Domain>(inner: Grammar<A, D>, options?: RepeatOptions): Grammar<ReadonlyArray<A>, D> =>
+    repeatNode("many", inner, empty, options),
+)
 
-export const sepBy = <S extends Delimiter>(separator: S, options?: RepeatOptions) =>
-  repeatNode("sepBy", toGrammar(separator), options)
+export const sepBy: {
+  <S extends Delimiter>(
+    separator: S,
+    options?: RepeatOptions,
+  ): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<ReadonlyArray<A>, D | DelimiterDomain<S>>
+  <A, D extends Domain, S extends Delimiter>(
+    inner: Grammar<A, D>,
+    separator: S,
+    options?: RepeatOptions,
+  ): Grammar<ReadonlyArray<A>, D | DelimiterDomain<S>>
+} = Function.dual(
+  // The data-first form has the separator second; data-last passes options (a plain object) there.
+  (args) => args.length > 1 && (Predicate.isString(args[1]) || isGrammar(args[1])),
+  <A, D extends Domain, S extends Delimiter>(
+    inner: Grammar<A, D>,
+    separator: S,
+    options?: RepeatOptions,
+  ): Grammar<ReadonlyArray<A>, D | DelimiterDomain<S>> => repeatNode("sepBy", inner, toGrammar(separator), options),
+)
 
-export const repeat =
-  (count: Ref<number> | number) => <A, D extends Domain>(inner: Grammar<A, D>): Grammar<ReadonlyArray<A>, D> => {
-    return make({ _tag: "Repeat", inner, sep: empty, bounds: { _tag: "Exactly", count: countExpr(count, "repeat") } })
-  }
+export const repeat: {
+  (count: Ref<number> | number): <A, D extends Domain>(inner: Grammar<A, D>) => Grammar<ReadonlyArray<A>, D>
+  <A, D extends Domain>(inner: Grammar<A, D>, count: Ref<number> | number): Grammar<ReadonlyArray<A>, D>
+} = Function.dual(
+  2,
+  <A, D extends Domain>(inner: Grammar<A, D>, count: Ref<number> | number): Grammar<ReadonlyArray<A>, D> =>
+    make({ _tag: "Repeat", inner, sep: empty, bounds: { _tag: "Exactly", count: countExpr(count, "repeat") } }),
+)
 
 export interface TransformOptions<A, B> {
   /**
@@ -221,47 +292,68 @@ const formatSchemaIssue = (issue: SchemaIssue.Issue): string => formatIssue(issu
 
 const valueSchema = (schema: Schema.Top): OutputSchema => () => ({ _tag: "Schema", schema })
 
-export const transform =
-  <A, B>(options: TransformOptions<A, B>) => <D extends Domain>(inner: Grammar<A, D>): Grammar<B, D> => {
-    const type = Schema.toType(options.to)
-    const validate = SchemaParser.decodeUnknownResult(type)
-    const valid = (value: B): Result.Result<B, string> =>
-      Result.mapBoth(validate(value), { onSuccess: () => value, onFailure: formatSchemaIssue })
-    return transformNode(
-      inner,
-      (value) => valid(options.decode(value)),
-      (value) => Result.map(valid(value), options.encode),
-      valueSchema(type),
-    )
-  }
+export const transform: {
+  <A, B>(options: TransformOptions<A, B>): <D extends Domain>(inner: Grammar<A, D>) => Grammar<B, D>
+  <A, B, D extends Domain>(inner: Grammar<A, D>, options: TransformOptions<A, B>): Grammar<B, D>
+} = Function.dual(2, <A, B, D extends Domain>(inner: Grammar<A, D>, options: TransformOptions<A, B>): Grammar<B, D> => {
+  const type = Schema.toType(options.to)
+  const validate = SchemaParser.decodeUnknownResult(type)
+  const valid = (value: B): Result.Result<B, string> =>
+    Result.mapBoth(validate(value), { onSuccess: () => value, onFailure: formatSchemaIssue })
+  return transformNode(
+    inner,
+    (value) => valid(options.decode(value)),
+    (value) => Result.map(valid(value), options.encode),
+    valueSchema(type),
+  )
+})
 
 /**
  * Runs a schema over the parsed value: parsing decodes it, printing encodes it, and `codec` derives
  * from the schema's type side. A failure is a parse or print error carrying the schema's message.
  */
-export const via = <A, B>(schema: Schema.Codec<B, A>) => <D extends Domain>(inner: Grammar<A, D>): Grammar<B, D> =>
-  transformNode(
-    inner,
-    (value) => Result.mapError(SchemaParser.decodeUnknownResult(schema)(value), formatSchemaIssue),
-    (value) => Result.mapError(SchemaParser.encodeUnknownResult(schema)(value), formatSchemaIssue),
-    valueSchema(Schema.toType(schema)),
-  )
+export const via: {
+  <A, B>(schema: Schema.Codec<B, A>): <D extends Domain>(inner: Grammar<A, D>) => Grammar<B, D>
+  <A, B, D extends Domain>(inner: Grammar<A, D>, schema: Schema.Codec<B, A>): Grammar<B, D>
+} = Function.dual(
+  2,
+  <A, B, D extends Domain>(inner: Grammar<A, D>, schema: Schema.Codec<B, A>): Grammar<B, D> =>
+    transformNode(
+      inner,
+      (value) => Result.mapError(SchemaParser.decodeUnknownResult(schema)(value), formatSchemaIssue),
+      (value) => Result.mapError(SchemaParser.encodeUnknownResult(schema)(value), formatSchemaIssue),
+      valueSchema(Schema.toType(schema)),
+    ),
+)
 
-export function filter<A, B extends A>(
-  refinement: (value: A) => value is B,
-  name: string,
-): <I extends A, D extends Domain>(inner: Grammar<I, D>) => Grammar<I & B, D>
-export function filter<A>(
-  predicate: (value: A) => boolean,
-  name: string,
-): <I extends A, D extends Domain>(inner: Grammar<I, D>) => Grammar<I, D>
-export function filter<A>(predicate: (value: A) => boolean, name: string) {
-  return <I extends A, D extends Domain>(inner: Grammar<I, D>): Grammar<I, D> =>
-    make({ _tag: "Filter", inner, predicate, name })
-}
+export const filter: {
+  <A, B extends A>(
+    refinement: (value: A) => value is B,
+    name: string,
+  ): <I extends A, D extends Domain>(inner: Grammar<I, D>) => Grammar<I & B, D>
+  <A>(
+    predicate: (value: A) => boolean,
+    name: string,
+  ): <I extends A, D extends Domain>(inner: Grammar<I, D>) => Grammar<I, D>
+  <I, D extends Domain, B extends I>(
+    inner: Grammar<I, D>,
+    refinement: (value: I) => value is B,
+    name: string,
+  ): Grammar<I & B, D>
+  <I, D extends Domain>(inner: Grammar<I, D>, predicate: (value: I) => boolean, name: string): Grammar<I, D>
+} = Function.dual(
+  3,
+  <I, D extends Domain>(inner: Grammar<I, D>, predicate: (value: I) => boolean, name: string): Grammar<I, D> =>
+    make({ _tag: "Filter", inner, predicate, name }),
+)
 
-export const skip = <A>(printAs: A) => <D extends Domain>(inner: Grammar<A, D>): Grammar<void, D> =>
-  make({ _tag: "Skip", inner, printAs })
+export const skip: {
+  <A>(printAs: A): <D extends Domain>(inner: Grammar<A, D>) => Grammar<void, D>
+  <A, D extends Domain>(inner: Grammar<A, D>, printAs: A): Grammar<void, D>
+} = Function.dual(
+  2,
+  <A, D extends Domain>(inner: Grammar<A, D>, printAs: A): Grammar<void, D> => make({ _tag: "Skip", inner, printAs }),
+)
 
 export interface SuspendOptions {
   readonly name?: string | undefined

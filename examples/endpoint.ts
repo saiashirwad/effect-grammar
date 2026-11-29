@@ -2,7 +2,7 @@ import { Console, Effect, Schema } from "effect"
 
 import * as Grammar from "../src/index.ts"
 
-const portNumber = Grammar.integer.pipe(Grammar.filter((n: number) => n >= 1 && n <= 65535, "a port from 1 to 65535"))
+const portNumber = Grammar.filter(Grammar.integer, (n) => n >= 1 && n <= 65535, "a port from 1 to 65535")
 
 const endpoint = Grammar.gen(function*() {
   yield* Grammar.literal("https://")

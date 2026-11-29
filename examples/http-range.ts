@@ -2,18 +2,17 @@ import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 
 import * as Grammar from "../src/index.ts"
 
-const offset = Grammar.integer.pipe(Grammar.filter((value: number) => value >= 0, "a non-negative byte offset"))
+const offset = Grammar.filter(Grammar.integer, (value) => value >= 0, "a non-negative byte offset")
 
-const closed = Grammar.gen(function*() {
-  const start = yield* offset
-  yield* Grammar.literal("-")
-  const end = yield* offset
-  return { kind: "closed" as const, start, end }
-}).pipe(
-  Grammar.filter(
-    (range: { start: number; end: number }) => range.start <= range.end,
-    "a range whose start does not exceed its end",
-  ),
+const closed = Grammar.filter(
+  Grammar.gen(function*() {
+    const start = yield* offset
+    yield* Grammar.literal("-")
+    const end = yield* offset
+    return { kind: "closed" as const, start, end }
+  }),
+  (range) => range.start <= range.end,
+  "a range whose start does not exceed its end",
 )
 
 const open = Grammar.gen(function*() {
@@ -24,7 +23,7 @@ const open = Grammar.gen(function*() {
 
 const suffix = Grammar.gen(function*() {
   yield* Grammar.literal("-")
-  const length = yield* Grammar.integer.pipe(Grammar.filter((value: number) => value > 0, "a positive suffix length"))
+  const length = yield* Grammar.filter(Grammar.integer, (value) => value > 0, "a positive suffix length")
   return { kind: "suffix" as const, length }
 })
 
